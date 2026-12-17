@@ -1,7 +1,15 @@
-- name: аудит инфры
+---
+- name: проверка разрешений
   hosts: all
   become: true
   gather_facts: true
-  
-  roles:
-    - role: audit
+
+  vars_files:
+    - ../vars/main.yml
+
+  tasks:
+    - name: предварительная проверка 
+      ansible.builtin.import_tasks: ../tasks/precheck.yml
+
+    - name: запуск аудита 
+      ansible.builtin.import_tasks: ../tasks/audit.yml

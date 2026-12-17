@@ -1,9 +1,42 @@
-- name: контроль за апдейтом инфры
+---
+- name: обновление инфраструктуры
   hosts: all
   become: true
   gather_facts: true
+
   serial: 1
   any_errors_fatal: true
-  
-  roles:
-    - update
+
+  vars_files:
+    - ../vars/main.yml
+
+  tasks:
+    - name: предварительная проверка 
+      ansible.builtin.import_tasks: ../tasks/precheck.yml
+
+    - name: аудит перед обновлением
+      ansible.builtin.import_tasks: ../tasks/audit.yml
+
+    - name: подготовка к обновлению 
+      ansible.builtin.import_tasks: ../tasks/plan.yml
+
+    - name: проверка разрешений на обновление
+      ansible.builtin.assert:
+        that:
+          - backup_verified | bool
+          - maintenance_confirmed | bool
+          - approved_packages | length > 0
+        fail_msg: "Update permissions are not satisfied"
+      when: apply_updates | bool
+
+    - name: установка обновлений
+      ansible.builtin.import_tasks: ../tasks/upgrade.yml
+      when: apply_updates | bool
+
+    - name: перезагрузка, если надо 
+      ansible.builtin.import_tasks: ../tasks/reboot.yml
+      when: apply_updates | bool
+
+    - name: проверка жизни вм
+      ansible.builtin.import_tasks: ../tasks/healthcheck.yml
+      when: apply_updates | bool
