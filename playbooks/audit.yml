@@ -1,4 +1,4 @@
-- name: Audit infrastructure
+- name: аудит инфры
   hosts: all
   become: true
   gather_facts: true
