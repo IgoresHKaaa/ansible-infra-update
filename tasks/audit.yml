@@ -1,0 +1,141 @@
+---
+- name: Get Linux release
+  ansible.builtin.command:
+    argv:
+      - lsb_release
+      - -ds
+  register: linux_release_before
+  changed_when: false
+
+- name: Get running kernel
+  ansible.builtin.command:
+    argv:
+      - uname
+      - -r
+  register: kernel_before
+  changed_when: false
+
+- name: Gather installed package facts
+  ansible.builtin.package_facts:
+    manager: apt
+
+- name: Gather service facts
+  ansible.builtin.service_facts:
+
+- name: Get installed kernel packages
+  ansible.builtin.set_fact:
+    installed_kernel_packages: >-
+      {{
+        ansible_facts.packages.keys()
+        | select('match', '^linux-(image|headers|modules|generic|virtual|aws|azure|gcp|kvm|lowlatency)')
+        | sort
+        | list
+      }}
+
+- name: Get installed Docker packages
+  ansible.builtin.set_fact:
+    installed_docker_packages: >-
+      {{
+        ansible_facts.packages.keys()
+        | select('match', '^(docker-ce|docker-ce-cli|docker.io|containerd.io|containerd|runc|docker-buildx-plugin|docker-compose|docker-compose-v2|docker-compose-plugin)$')
+        | sort
+        | list
+      }}
+
+- name: Get Docker version
+  ansible.builtin.command:
+    argv:
+      - docker
+      - --version
+  register: docker_before
+  changed_when: false
+  failed_when: false
+
+- name: Get Docker Compose plugin version
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - version
+  register: docker_compose_before
+  changed_when: false
+  failed_when: false
+
+- name: Get standalone Docker Compose version
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - version
+  register: docker_compose_standalone_before
+  changed_when: false
+  failed_when: false
+
+- name: Get running Docker containers
+  ansible.builtin.command:
+    argv:
+      - docker
+      - ps
+      - -q
+  register: docker_containers_before
+  changed_when: false
+  when:
+    - docker_before.rc == 0
+    - ansible_facts.services.get('docker.service', {}).get('state', '') == 'running'
+
+- name: Get available package updates
+  ansible.builtin.command:
+    argv:
+      - apt
+      - list
+      - --upgradable
+  environment:
+    LC_ALL: C
+  register: apt_upgradable_before
+  changed_when: false
+
+- name: Get held packages
+  ansible.builtin.command:
+    argv:
+      - apt-mark
+      - showhold
+  register: held_packages_before
+  changed_when: false
+
+- name: Get failed systemd services
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --failed
+      - --type=service
+      - --no-legend
+      - --plain
+      - --no-pager
+  register: failed_services_before
+  changed_when: false
+
+- name: Check if reboot is already required
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: reboot_required_before
+
+- name: Display infrastructure audit
+  ansible.builtin.debug:
+    msg:
+      host: "{{ inventory_hostname }}"
+      linux_release: "{{ linux_release_before.stdout }}"
+      running_kernel: "{{ kernel_before.stdout }}"
+      installed_kernel_packages: "{{ installed_kernel_packages }}"
+      installed_docker_packages: "{{ installed_docker_packages }}"
+      docker_version: >-
+        {{ docker_before.stdout if docker_before.rc == 0 else 'not available' }}
+      docker_compose_version: >-
+        {{ docker_compose_before.stdout if docker_compose_before.rc == 0 else 'not available' }}
+      standalone_compose_version: >-
+        {{ docker_compose_standalone_before.stdout if docker_compose_standalone_before.rc == 0 else 'not available' }}
+      running_containers: >-
+        {{ docker_containers_before.stdout_lines | default([]) }}
+      installed_packages_count: "{{ ansible_facts.packages | length }}"
+      available_updates: "{{ apt_upgradable_before.stdout_lines }}"
+      held_packages: "{{ held_packages_before.stdout_lines }}"
+      failed_services: "{{ failed_services_before.stdout_lines }}"
+      reboot_required: "{{ reboot_required_before.stat.exists }}"
