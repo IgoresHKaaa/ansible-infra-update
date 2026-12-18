@@ -1,0 +1,32 @@
+---
+#разрешения на обновление
+apply_updates: false
+allow_reboot: false
+backup_verified: false
+maintenance_confirmed: false
+
+#компоненты обновления
+update_kernel: false
+update_linux_release: false
+update_docker: false
+update_docker_compose: false
+update_apt_packages: false
+
+#согласованные версии
+approved_packages: []
+
+#настройки apt
+apt_cache_valid_time: 3600
+apt_lock_timeout: 120
+
+#минимальное свободное место 
+min_root_free_mb: 2048
+min_boot_free_mb: 300
+min_var_free_mb: 2048
+
+#проверка работоспособности
+critical_services: []
+healthcheck_urls: []
+
+#параметры перезагрузки
+reboot_timeout: 600
