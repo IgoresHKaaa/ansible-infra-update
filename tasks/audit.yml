@@ -1,5 +1,5 @@
 ---
-- name: Get Linux release
+- name: версия linux
   ansible.builtin.command:
     argv:
       - lsb_release
@@ -7,7 +7,7 @@
   register: linux_release_before
   changed_when: false
 
-- name: Get running kernel
+- name: запустить работающее ядро
   ansible.builtin.command:
     argv:
       - uname
@@ -15,14 +15,14 @@
   register: kernel_before
   changed_when: false
 
-- name: Gather installed package facts
+- name: информация об установленных пакетах 
   ansible.builtin.package_facts:
     manager: apt
 
-- name: Gather service facts
+- name: информация о сервисах
   ansible.builtin.service_facts:
 
-- name: Get installed kernel packages
+- name: получение информации об установленных пакетах ядра
   ansible.builtin.set_fact:
     installed_kernel_packages: >-
       {{
@@ -32,7 +32,7 @@
         | list
       }}
 
-- name: Get installed Docker packages
+- name: установленные пакеты docker 
   ansible.builtin.set_fact:
     installed_docker_packages: >-
       {{
@@ -42,7 +42,7 @@
         | list
       }}
 
-- name: Get Docker version
+- name: получить версию docker 
   ansible.builtin.command:
     argv:
       - docker
@@ -51,7 +51,7 @@
   changed_when: false
   failed_when: false
 
-- name: Get Docker Compose plugin version
+- name: получить версию Docker Compose plugin
   ansible.builtin.command:
     argv:
       - docker
@@ -61,7 +61,7 @@
   changed_when: false
   failed_when: false
 
-- name: Get standalone Docker Compose version
+- name: получить автономную версию Docker Compose
   ansible.builtin.command:
     argv:
       - docker-compose
@@ -70,7 +70,7 @@
   changed_when: false
   failed_when: false
 
-- name: Get running Docker containers
+- name: получить информацию о запущенных контейнерах Docker
   ansible.builtin.command:
     argv:
       - docker
@@ -82,7 +82,7 @@
     - docker_before.rc == 0
     - ansible_facts.services.get('docker.service', {}).get('state', '') == 'running'
 
-- name: Get available package updates
+- name: получить доступные обновления пакетов
   ansible.builtin.command:
     argv:
       - apt
@@ -93,7 +93,7 @@
   register: apt_upgradable_before
   changed_when: false
 
-- name: Get held packages
+- name: список удерживаемых пакетов
   ansible.builtin.command:
     argv:
       - apt-mark
@@ -101,7 +101,7 @@
   register: held_packages_before
   changed_when: false
 
-- name: Get failed systemd services
+- name: информация о неудачных сервисах systemd
   ansible.builtin.command:
     argv:
       - systemctl
@@ -113,12 +113,12 @@
   register: failed_services_before
   changed_when: false
 
-- name: Check if reboot is already required
+- name: проверка, требуется ли перезагрузка
   ansible.builtin.stat:
     path: /var/run/reboot-required
   register: reboot_required_before
 
-- name: Display infrastructure audit
+- name: аудит системы
   ansible.builtin.debug:
     msg:
       host: "{{ inventory_hostname }}"
