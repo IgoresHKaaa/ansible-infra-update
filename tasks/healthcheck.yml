@@ -1,0 +1,225 @@
+---
+- name: Gather updated system facts
+  ansible.builtin.setup:
+
+- name: Gather updated service facts
+  ansible.builtin.service_facts:
+
+- name: Check package database
+  ansible.builtin.command:
+    argv:
+      - dpkg
+      - --audit
+  register: dpkg_audit_after
+  changed_when: false
+  failed_when: >-
+    dpkg_audit_after.rc != 0 or
+    dpkg_audit_after.stdout | trim | length > 0
+
+- name: Check APT dependencies
+  ansible.builtin.command:
+    argv:
+      - apt-get
+      - check
+  register: apt_check_after
+  changed_when: false
+
+- name: Check Linux release
+  ansible.builtin.command:
+    argv:
+      - lsb_release
+      - -ds
+  register: linux_release_after
+  changed_when: false
+
+- name: Check running kernel
+  ansible.builtin.command:
+    argv:
+      - uname
+      - -r
+  register: kernel_after
+  changed_when: false
+
+- name: Check failed systemd services
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --failed
+      - --type=service
+      - --no-legend
+      - --plain
+      - --no-pager
+  register: failed_services_after
+  changed_when: false
+
+- name: Collect failed service names
+  ansible.builtin.set_fact:
+    failed_units_before: >-
+      {{
+        (failed_services_before.stdout_lines | default([]))
+        | select('search', '\.service')
+        | map('regex_replace', '^\s*([^ ]+).*', '\\1')
+        | list
+      }}
+    failed_units_after: >-
+      {{
+        failed_services_after.stdout_lines
+        | select('search', '\.service')
+        | map('regex_replace', '^\s*([^ ]+).*', '\\1')
+        | list
+      }}
+
+- name: Verify no new failed services
+  ansible.builtin.assert:
+    that:
+      - >-
+        failed_units_after
+        | difference(failed_units_before)
+        | length == 0
+    fail_msg: >-
+      New failed services detected:
+      {{
+        failed_units_after
+        | difference(failed_units_before)
+        | join(', ')
+      }}
+
+- name: Verify critical services
+  ansible.builtin.assert:
+    that:
+      - item in ansible_facts.services
+      - >-
+        ansible_facts.services[item].state
+        | default('unknown') == 'running'
+    fail_msg: "Critical service {{ item }} is not running."
+  loop: "{{ critical_services }}"
+
+- name: Check Docker version
+  ansible.builtin.command:
+    argv:
+      - docker
+      - --version
+  register: docker_after
+  changed_when: false
+  failed_when: false
+
+- name: Check Docker Compose version
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - version
+  register: docker_compose_after
+  changed_when: false
+  failed_when: false
+
+- name: Check standalone Docker Compose
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - version
+  register: docker_compose_standalone_after
+  changed_when: false
+  failed_when: false
+
+- name: Verify previously installed Docker
+  ansible.builtin.assert:
+    that:
+      - docker_after.rc == 0
+    fail_msg: "Docker CLI is unavailable after update."
+  when:
+    - docker_before is defined
+    - docker_before.rc | default(1) == 0
+
+- name: Verify previously installed Compose plugin
+  ansible.builtin.assert:
+    that:
+      - docker_compose_after.rc == 0
+    fail_msg: "Docker Compose plugin is unavailable."
+  when:
+    - docker_compose_before is defined
+    - docker_compose_before.rc | default(1) == 0
+
+- name: Verify previously installed standalone Compose
+  ansible.builtin.assert:
+    that:
+      - docker_compose_standalone_after.rc == 0
+    fail_msg: "Standalone Docker Compose is unavailable."
+  when:
+    - docker_compose_standalone_before is defined
+    - docker_compose_standalone_before.rc | default(1) == 0
+
+- name: Verify Docker containers
+  when:
+    - docker_containers_before is defined
+    - docker_containers_before.rc | default(1) == 0
+    - not (docker_containers_before.skipped | default(false))
+  block:
+
+    - name: Get running Docker containers
+      ansible.builtin.command:
+        argv:
+          - docker
+          - ps
+          - -q
+      register: docker_containers_after
+      changed_when: false
+      retries: 6
+      delay: 10
+      until:
+        - docker_containers_after.rc == 0
+        - >-
+          docker_containers_before.stdout_lines
+          | difference(docker_containers_after.stdout_lines)
+          | length == 0
+
+    - name: Verify previously running containers
+      ansible.builtin.assert:
+        that:
+          - >-
+            docker_containers_before.stdout_lines
+            | difference(docker_containers_after.stdout_lines)
+            | length == 0
+        fail_msg: >-
+          Previously running Docker containers
+          are missing after update.
+
+- name: Check application HTTP endpoints
+  ansible.builtin.uri:
+    url: "{{ item }}"
+    method: GET
+    status_code: 200
+    timeout: 15
+    validate_certs: true
+  register: http_healthcheck
+  retries: 5
+  delay: 10
+  until: http_healthcheck.status | default(0) == 200
+  loop: "{{ healthcheck_urls }}"
+
+- name: Check pending reboot
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: pending_reboot
+
+- name: Display final infrastructure report
+  ansible.builtin.debug:
+    msg:
+      host: "{{ inventory_hostname }}"
+      linux_release_before: >-
+        {{ linux_release_before.stdout | default('unknown') }}
+      linux_release_after: "{{ linux_release_after.stdout }}"
+      kernel_before: >-
+        {{ kernel_before.stdout | default('unknown') }}
+      kernel_after: "{{ kernel_after.stdout }}"
+      docker_before: >-
+        {{ docker_before.stdout | default('not installed') }}
+      docker_after: >-
+        {{ docker_after.stdout if docker_after.rc == 0 else 'not available' }}
+      compose_before: >-
+        {{ docker_compose_before.stdout | default('not installed') }}
+      compose_after: >-
+        {{ docker_compose_after.stdout if docker_compose_after.rc == 0 else 'not available' }}
+      failed_services: "{{ failed_units_after }}"
+      reboot_pending: "{{ pending_reboot.stat.exists }}"
+      healthcheck: "PASSED"

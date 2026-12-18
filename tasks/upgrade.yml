@@ -1,0 +1,147 @@
+---
+- name: Verify update permissions
+  ansible.builtin.assert:
+    that:
+      - apply_updates | bool
+      - backup_verified | bool
+      - maintenance_confirmed | bool
+      - not ansible_check_mode
+    fail_msg: "Update permissions are not confirmed."
+
+- name: Initialize selected packages
+  ansible.builtin.set_fact:
+    selected_packages: []
+
+- name: Select kernel packages
+  ansible.builtin.set_fact:
+    selected_packages: >-
+      {{ selected_packages + planned_kernel_packages }}
+  when: update_kernel | bool
+
+- name: Select Docker packages
+  ansible.builtin.set_fact:
+    selected_packages: >-
+      {{ selected_packages + planned_docker_packages }}
+  when: update_docker | bool
+
+- name: Select Docker Compose packages
+  ansible.builtin.set_fact:
+    selected_packages: >-
+      {{ selected_packages + planned_compose_packages }}
+  when: update_docker_compose | bool
+
+- name: Select other APT packages
+  ansible.builtin.set_fact:
+    selected_packages: >-
+      {{ selected_packages + planned_apt_packages }}
+  when: update_apt_packages | bool
+
+- name: Exclude release metadata package if disabled
+  ansible.builtin.set_fact:
+    selected_packages: >-
+      {{
+        selected_packages
+        | reject('match', '^base-files(:.*)?$')
+        | list
+      }}
+  when: not (update_linux_release | bool)
+
+- name: Apply approved package restrictions
+  ansible.builtin.set_fact:
+    selected_packages: >-
+      {{
+        selected_packages
+        | intersect(approved_packages)
+        | list
+      }}
+  when: approved_packages | length > 0
+
+- name: Normalize selected packages
+  ansible.builtin.set_fact:
+    selected_packages: >-
+      {{ selected_packages | unique | sort | list }}
+
+- name: Display selected packages
+  ansible.builtin.debug:
+    var: selected_packages
+
+- name: Execute controlled package update
+  when: selected_packages | length > 0
+  block:
+
+    - name: Simulate selected package transaction
+      ansible.builtin.command:
+        argv: >-
+          {{
+            [
+              'apt-get',
+              '-s',
+              '--no-remove',
+              'install'
+            ] + selected_packages
+          }}
+      environment:
+        LC_ALL: C
+      register: selected_simulation
+      changed_when: false
+
+    - name: Collect actual transaction packages
+      ansible.builtin.set_fact:
+        transaction_packages: >-
+          {{
+            selected_simulation.stdout_lines
+            | select('match', '^Inst ')
+            | map('regex_replace', '^Inst ([^ ]+).*', '\\1')
+            | unique
+            | list
+          }}
+
+    - name: Collect transaction removals
+      ansible.builtin.set_fact:
+        transaction_removals: >-
+          {{
+            selected_simulation.stdout_lines
+            | select('match', '^Remv ')
+            | list
+          }}
+
+    - name: Verify transaction safety
+      ansible.builtin.assert:
+        that:
+          - transaction_removals | length == 0
+          - >-
+            transaction_packages
+            | difference(selected_packages)
+            | length == 0
+        fail_msg: >-
+          Update blocked. APT requires unexpected
+          dependencies or package removal.
+        success_msg: "APT transaction verified."
+
+    - name: Display final transaction
+      ansible.builtin.debug:
+        var: selected_simulation.stdout_lines
+
+    - name: Install selected package updates
+      ansible.builtin.apt:
+        name: "{{ selected_packages }}"
+        state: latest
+        update_cache: false
+        fail_on_autoremove: true
+        allow_downgrade: false
+        allow_change_held_packages: false
+        force_apt_get: true
+        lock_timeout: "{{ apt_lock_timeout }}"
+        dpkg_options: "force-confdef,force-confold"
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      register: upgrade_result
+
+    - name: Display upgrade result
+      ansible.builtin.debug:
+        var: upgrade_result
+
+- name: Report empty update plan
+  ansible.builtin.debug:
+    msg: "No selected packages require an update."
+  when: selected_packages | length == 0

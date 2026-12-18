@@ -1,0 +1,100 @@
+---
+- name: Simulate available APT updates
+  ansible.builtin.command:
+    argv:
+      - apt-get
+      - -s
+      - upgrade
+      - --with-new-pkgs
+  environment:
+    LC_ALL: C
+  register: apt_simulation
+  changed_when: false
+  check_mode: false
+
+- name: Collect packages planned for installation
+  ansible.builtin.set_fact:
+    planned_packages: >-
+      {{
+        apt_simulation.stdout_lines
+        | select('match', '^Inst ')
+        | map('regex_replace', '^Inst ([^ ]+).*', '\\1')
+        | unique
+        | list
+      }}
+
+- name: Collect packages planned for removal
+  ansible.builtin.set_fact:
+    planned_removals: >-
+      {{
+        apt_simulation.stdout_lines
+        | select('match', '^Remv ')
+        | map('regex_replace', '^Remv ([^ ]+).*', '\\1')
+        | unique
+        | list
+      }}
+
+- name: Identify kernel packages
+  ansible.builtin.set_fact:
+    planned_kernel_packages: >-
+      {{
+        planned_packages
+        | select('match', '^linux-(image|headers|modules|generic|virtual|aws|azure|gcp|kvm|lowlatency)')
+        | list
+      }}
+
+- name: Identify Docker packages
+  ansible.builtin.set_fact:
+    planned_docker_packages: >-
+      {{
+        planned_packages
+        | select('match', '^(docker-ce|docker-ce-cli|docker.io|containerd.io|containerd|runc|docker-buildx-plugin)(:.*)?$')
+        | list
+      }}
+
+- name: Identify Docker Compose packages
+  ansible.builtin.set_fact:
+    planned_compose_packages: >-
+      {{
+        planned_packages
+        | select('match', '^(docker-compose|docker-compose-v2|docker-compose-plugin)(:.*)?$')
+        | list
+      }}
+
+- name: Identify other APT packages
+  ansible.builtin.set_fact:
+    planned_apt_packages: >-
+      {{
+        planned_packages
+        | difference(planned_kernel_packages)
+        | difference(planned_docker_packages)
+        | difference(planned_compose_packages)
+        | sort
+      }}
+
+- name: Display update plan
+  ansible.builtin.debug:
+    msg:
+      host: "{{ inventory_hostname }}"
+      linux_release: "{{ ansible_facts['distribution_version'] }}"
+      running_kernel: "{{ ansible_facts['kernel'] }}"
+      total_packages: "{{ planned_packages | length }}"
+      kernel_packages: "{{ planned_kernel_packages }}"
+      docker_packages: "{{ planned_docker_packages }}"
+      compose_packages: "{{ planned_compose_packages }}"
+      other_apt_packages: "{{ planned_apt_packages }}"
+      packages_to_remove: "{{ planned_removals }}"
+      apply_updates: "{{ apply_updates }}"
+
+- name: Display detailed APT simulation
+  ansible.builtin.debug:
+    var: apt_simulation.stdout_lines
+
+- name: Prevent package removal
+  ansible.builtin.assert:
+    that:
+      - planned_removals | length == 0
+    fail_msg: >-
+      Update blocked. APT plans to remove packages:
+      {{ planned_removals | join(', ') }}
+    success_msg: "No package removal detected."

@@ -1,4 +1,9 @@
 ---
+#поддерживаемые версии
+supported_releases:
+  "24.04": noble
+  "26.04": resolute
+  
 #разрешения на обновление
 apply_updates: false
 allow_reboot: false
