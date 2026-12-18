@@ -1,4 +1,3 @@
-
 ---
 - name: симуляция доступных обновлений apt
   ansible.builtin.command:
