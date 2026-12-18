@@ -48,7 +48,7 @@
     planned_docker_packages: >-
       {{
         planned_packages
-        | select('match', '^(docker-ce|docker-ce-cli|docker.io|containerd.io|containerd|runc|docker-buildx-plugin)(:.*)?$')
+        | select('match', '^(docker-ce|docker-ce-cli|docker-ce-rootless-extras|docker.io|containerd.io|containerd|runc|docker-buildx-plugin|docker-model-plugin)(:.*)?$')
         | list
       }}
 
