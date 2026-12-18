@@ -1,0 +1,84 @@
+---
+- name: проверка операционной системы
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] == 'Ubuntu'
+      - ansible_facts['distribution_version'] in supported_releases
+      - ansible_facts['distribution_release'] == supported_releases.get(ansible_facts['distribution_version'], '')
+    fail_msg: "Поддерживаются Ubuntu 24.04 и 26.04"
+    success_msg: "Ubuntu {{ ansible_facts['distribution_version'] }} поддерживается"
+
+- name: проверка пакетного менеджера
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['pkg_mgr'] == 'apt'
+    fail_msg: "APT не обнаружен"
+
+- name: проверка состояния dpkg
+  ansible.builtin.command: dpkg --audit
+  register: dpkg_audit
+  changed_when: false
+
+- name: проверка зависимостей apt
+  ansible.builtin.command: apt-get check
+  register: apt_check
+  changed_when: false
+  failed_when: false
+
+- name: проверка свободного места
+  ansible.builtin.command:
+    argv:
+      - df
+      - -BM
+      - --output=avail
+      - "{{ item.path }}"
+  loop:
+    - path: /
+      minimum: "{{ min_root_free_mb }}"
+    - path: /boot
+      minimum: "{{ min_boot_free_mb }}"
+    - path: /var
+      minimum: "{{ min_var_free_mb }}"
+  register: disk_check
+  changed_when: false
+
+- name: вывод состояния пакетного менеджера
+  ansible.builtin.debug:
+    msg:
+      - "DPKG: {{ dpkg_audit.stdout | default('') }}"
+      - "APT return code: {{ apt_check.rc }}"
+      - "APT errors: {{ apt_check.stderr | default('') }}"
+
+- name: вывод свободного места
+  ansible.builtin.debug:
+    msg: >-
+      {{ item.item.path }}:
+      доступно {{ item.stdout_lines[-1] | trim }},
+      требуется {{ item.item.minimum }}M
+  loop: "{{ disk_check.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+
+- name: проверка готовности пакетов к обновлению
+  ansible.builtin.assert:
+    that:
+      - dpkg_audit.stdout | trim | length == 0
+      - apt_check.rc == 0
+    fail_msg: "Обнаружены проблемы пакетного менеджера"
+  when: apply_updates | bool
+
+- name: проверка достаточного места для обновления
+  ansible.builtin.assert:
+    that:
+      - (item.stdout_lines[-1] | trim | replace('M', '') | int) >= (item.item.minimum | int)
+    fail_msg: "Недостаточно свободного места в {{ item.item.path }}"
+  loop: "{{ disk_check.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+  when: apply_updates | bool
+
+- name: обновление кеша apt
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: "{{ apt_cache_valid_time }}"
+    lock_timeout: "{{ apt_lock_timeout }}"
