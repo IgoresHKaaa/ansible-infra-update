@@ -1,105 +1,125 @@
 
----
-- name: симуляция доступных обновлений apt
-  ansible.builtin.command:
-    argv:
-      - apt-get
-      - -s
-      - upgrade
-      - --with-new-pkgs
-  environment:
-    LC_ALL: C
-  register: apt_simulation
-  changed_when: false
-  check_mode: false
-
-- name: получение списка пакетов для обновления
+- name: инициализация списка выбранных пакетов
   ansible.builtin.set_fact:
-    planned_packages: >-
+    selected_packages: []
+
+- name: выбор пакетов ядра
+  ansible.builtin.set_fact:
+    selected_packages: "{{ selected_packages + planned_kernel_packages }}"
+  when: update_kernel | bool
+
+- name: выбор пакетов docker
+  ansible.builtin.set_fact:
+    selected_packages: "{{ selected_packages + planned_docker_packages }}"
+  when: update_docker | bool
+
+- name: выбор пакетов docker compose
+  ansible.builtin.set_fact:
+    selected_packages: "{{ selected_packages + planned_compose_packages }}"
+  when: update_docker_compose | bool
+
+- name: выбор системных пакетов apt
+  ansible.builtin.set_fact:
+    selected_packages: >-
       {{
-        apt_simulation.stdout_lines
-        | select('match', '^Inst ')
-        | map('split')
-        | map(attribute=1)
-        | unique
+        selected_packages +
+        (planned_apt_packages
+        | reject('match', '^base-files(:.*)?$')
+        | list)
+      }}
+  when: update_apt_packages | bool
+
+- name: выбор пакетов метаданных релиза linux
+  ansible.builtin.set_fact:
+    selected_packages: >-
+      {{
+        selected_packages +
+        (planned_apt_packages
+        | select('match', '^base-files(:.*)?$')
+        | list)
+      }}
+  when: update_linux_release | bool
+
+- name: применение ограничений согласованных пакетов
+  ansible.builtin.set_fact:
+    selected_packages: >-
+      {{
+        selected_packages
+        | intersect(approved_packages)
         | list
       }}
+  when: approved_packages | length > 0
 
-- name: получение списка пакетов для удаления
+- name: нормализация списка выбранных пакетов
   ansible.builtin.set_fact:
-    planned_removals: >-
-      {{
-        apt_simulation.stdout_lines
-        | select('match', '^Remv ')
-        | map('split')
-        | map(attribute=1)
-        | unique
-        | list
-      }}
+    selected_packages: "{{ selected_packages | unique | sort | list }}"
 
-- name: определение пакетов ядра
-  ansible.builtin.set_fact:
-    planned_kernel_packages: >-
-      {{
-        planned_packages
-        | select('match', '^linux-(image|headers|modules|generic|virtual|aws|azure|gcp|kvm|lowlatency)')
-        | sort
-        | list
-      }}
-
-- name: определение пакетов docker
-  ansible.builtin.set_fact:
-    planned_docker_packages: >-
-      {{
-        planned_packages
-        | select('match', '^(docker-ce|docker-ce-cli|docker-ce-rootless-extras|docker\.io|containerd\.io|containerd|runc|docker-buildx-plugin|docker-model-plugin)(:.*)?$')
-        | sort
-        | list
-      }}
-
-- name: определение пакетов docker compose
-  ansible.builtin.set_fact:
-    planned_compose_packages: >-
-      {{
-        planned_packages
-        | select('match', '^(docker-compose|docker-compose-v2|docker-compose-plugin)(:.*)?$')
-        | sort
-        | list
-      }}
-
-- name: определение остальных пакетов apt
-  ansible.builtin.set_fact:
-    planned_apt_packages: >-
-      {{
-        planned_packages
-        | difference(planned_kernel_packages)
-        | difference(planned_docker_packages)
-        | difference(planned_compose_packages)
-        | sort
-        | list
-      }}
-
-- name: вывод плана обновления
+- name: вывод выбранных пакетов
   ansible.builtin.debug:
     msg:
-      host: "{{ inventory_hostname }}"
-      linux_release: "{{ ansible_facts.distribution_version }}"
-      running_kernel: "{{ kernel_before.stdout }}"
-      total_packages: "{{ planned_packages | length }}"
-      kernel_packages: "{{ planned_kernel_packages }}"
-      docker_packages: "{{ planned_docker_packages }}"
-      compose_packages: "{{ planned_compose_packages }}"
-      other_apt_packages: "{{ planned_apt_packages }}"
-      packages_to_remove: "{{ planned_removals }}"
-      apply_updates: "{{ apply_updates }}"
+      total_selected: "{{ selected_packages | length }}"
+      selected_packages: "{{ selected_packages }}"
 
-- name: вывод подробной симуляции apt
+- name: проверка выбранной транзакции
+  when: selected_packages | length > 0
+  block:
+
+    - name: симуляция выбранных обновлений
+      ansible.builtin.command:
+        argv: >-
+          {{
+            ['apt-get', '-s', '--no-remove', 'install']
+            + selected_packages
+          }}
+      environment:
+        LC_ALL: C
+      register: selected_simulation
+      changed_when: false
+      check_mode: false
+
+    - name: получение пакетов итоговой транзакции
+      ansible.builtin.set_fact:
+        transaction_packages: >-
+          {{
+            selected_simulation.stdout_lines
+            | select('match', '^Inst ')
+            | map('split')
+            | map(attribute=1)
+            | unique
+            | list
+          }}
+
+    - name: получение пакетов для удаления
+      ansible.builtin.set_fact:
+        transaction_removals: >-
+          {{
+            selected_simulation.stdout_lines
+            | select('match', '^Remv ')
+            | map('split')
+            | map(attribute=1)
+            | unique
+            | list
+          }}
+
+    - name: проверка безопасности транзакции
+      ansible.builtin.assert:
+        that:
+          - transaction_removals | length == 0
+          - transaction_packages | difference(selected_packages) | length == 0
+        fail_msg: >-
+          Обнаружено удаление пакетов или обновление
+          несогласованных зависимостей.
+        success_msg: "Проверка выбранной транзакции пройдена."
+
+    - name: вывод итоговой транзакции
+      ansible.builtin.debug:
+        msg:
+          selected_packages: "{{ selected_packages }}"
+          transaction_packages: "{{ transaction_packages }}"
+          transaction_removals: "{{ transaction_removals }}"
+          simulation: "{{ selected_simulation.stdout_lines }}"
+
+- name: отсутствие выбранных обновлений
   ansible.builtin.debug:
-    var: apt_simulation.stdout_lines
-
-- name: проверка отсутствия удаления пакетов
-  ansible.builtin.assert:
-    that:
-      - planned_removals | length == 0
-    fail_msg: "Обнаружено удаление пакетов. Обновление запрещено."
-    success_msg: "Удаление пакетов не обнаружено."
+    msg: "Нет выбранных пакетов для обновления."
+  when: selected_packages | length == 0
