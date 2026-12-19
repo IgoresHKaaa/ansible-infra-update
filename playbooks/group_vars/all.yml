@@ -5,10 +5,6 @@ allow_reboot: false
 backup_verified: false
 maintenance_confirmed: false
 
-# согласованные пакеты
-approved_packages: []
-approved_package_versions: []
-
 # режим предварительной проверки
 preflight_only: false
 

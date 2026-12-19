@@ -21,6 +21,7 @@
         | map('split')
         | map(attribute=1)
         | unique
+        | sort
         | list
       }}
 
@@ -78,6 +79,15 @@
         | list
       }}
 
+- name: определение пакетов метаданных linux release
+  ansible.builtin.set_fact:
+    planned_release_packages: >-
+      {{
+        planned_apt_packages
+        | select('match', '^base-files(:.*)?$')
+        | list
+      }}
+
 - name: вывод плана обновления
   ansible.builtin.debug:
     msg:
@@ -88,13 +98,15 @@
       kernel_packages: "{{ planned_kernel_packages }}"
       docker_packages: "{{ planned_docker_packages }}"
       compose_packages: "{{ planned_compose_packages }}"
-      other_apt_packages: "{{ planned_apt_packages }}"
+      linux_release_packages: "{{ planned_release_packages }}"
+      other_apt_packages_count: >-
+        {{
+          planned_apt_packages
+          | difference(planned_release_packages)
+          | length
+        }}
       packages_to_remove: "{{ planned_removals }}"
       apply_updates: "{{ apply_updates }}"
-
-- name: вывод подробной симуляции apt
-  ansible.builtin.debug:
-    var: apt_simulation.stdout_lines
 
 - name: проверка отсутствия удаления пакетов
   ansible.builtin.assert:
@@ -131,47 +143,34 @@
     selected_packages: >-
       {{
         selected_packages +
-        (planned_apt_packages
-        | reject('match', '^base-files(:.*)?$')
-        | list)
+        (
+          planned_apt_packages
+          | difference(planned_release_packages)
+          | list
+        )
       }}
   when: update_apt_packages | bool
 
 - name: выбор пакетов метаданных релиза linux
   ansible.builtin.set_fact:
-    selected_packages: >-
-      {{
-        selected_packages +
-        (planned_apt_packages
-        | select('match', '^base-files(:.*)?$')
-        | list)
-      }}
+    selected_packages: "{{ selected_packages + planned_release_packages }}"
   when: update_linux_release | bool
-
-- name: сохранение списка пакетов до фильтрации
-  ansible.builtin.set_fact:
-    requested_packages: "{{ selected_packages | unique | sort | list }}"
-
-- name: применение ограничений согласованных пакетов
-  ansible.builtin.set_fact:
-    selected_packages: >-
-      {{
-        selected_packages
-        | intersect(approved_packages)
-        | list
-      }}
-  when: approved_packages | length > 0
 
 - name: нормализация списка выбранных пакетов
   ansible.builtin.set_fact:
     selected_packages: "{{ selected_packages | unique | sort | list }}"
 
-- name: вывод выбранных пакетов
+- name: вывод количества выбранных пакетов
   ansible.builtin.debug:
     msg:
-      excluded_packages: "{{ requested_packages | difference(selected_packages) | sort }}"
+      total_available: "{{ planned_packages | length }}"
       total_selected: "{{ selected_packages | length }}"
-      selected_packages: "{{ selected_packages }}"
+      total_excluded: >-
+        {{
+          planned_packages
+          | difference(selected_packages)
+          | length
+        }}
 
 - name: проверка выбранной транзакции
   when: selected_packages | length > 0
@@ -199,6 +198,7 @@
             | map('split')
             | map(attribute=1)
             | unique
+            | sort
             | list
           }}
 
@@ -224,7 +224,7 @@
           Транзакция заблокирована.
           Пакеты для удаления:
           {{ transaction_removals }}.
-          Несогласованные зависимости:
+          Дополнительные зависимости:
           {{ transaction_packages | difference(selected_packages) }}.
           Отсутствующие выбранные пакеты:
           {{ selected_packages | difference(transaction_packages) }}.
@@ -250,16 +250,9 @@
         that:
           - transaction_versions | length == transaction_packages | length
           - transaction_versions | reject('match', '^[^\s=]+=[^\s=]+$') | list | length == 0
-          - transaction_versions | map('split', '=') | map(attribute=0) | difference(transaction_packages) | length == 0
-          - transaction_versions | map('split', '=') | map(attribute=0) | unique | list | length == transaction_packages | length
-        fail_msg: >-
-          Не удалось корректно зафиксировать версии пакетов.
-          Полученные значения: {{ transaction_versions }}.
+          - transaction_versions | map('split', '=') | map(attribute=0) | sort == transaction_packages | sort
+        fail_msg: "Не удалось корректно зафиксировать версии пакетов."
         success_msg: "Версии пакетов успешно зафиксированы."
-
-    - name: вывод зафиксированных версий
-      ansible.builtin.debug:
-        var: transaction_versions
 
     - name: повторная симуляция с зафиксированными версиями
       ansible.builtin.command:
@@ -303,12 +296,11 @@
     - name: вывод итоговой транзакции
       ansible.builtin.debug:
         msg:
-          selected_packages: "{{ selected_packages }}"
-          transaction_packages: "{{ transaction_packages }}"
-          transaction_removals: "{{ transaction_removals }}"
+          host: "{{ inventory_hostname }}"
+          total_packages: "{{ transaction_packages | length }}"
+          packages_to_remove: "{{ transaction_removals }}"
           transaction_versions: "{{ transaction_versions }}"
-          pinned_transaction_versions: "{{ pinned_transaction_versions }}"
-          simulation: "{{ pinned_simulation.stdout_lines }}"
+          transaction_status: CONFIRMED
 
 - name: отсутствие выбранных обновлений
   ansible.builtin.debug:

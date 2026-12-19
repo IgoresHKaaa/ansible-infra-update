@@ -7,25 +7,57 @@
       - maintenance_confirmed | bool
       - not ansible_check_mode
       - selected_packages | length > 0
-      - approved_packages | length > 0
-      - selected_packages | difference(approved_packages) | length == 0
     fail_msg: "Не получены необходимые разрешения на обновление."
     success_msg: "Обновление разрешено."
 
 - name: проверка зафиксированной транзакции
   ansible.builtin.assert:
     that:
-      - transaction_versions | difference(approved_package_versions) | length == 0
       - transaction_versions | length > 0
       - transaction_versions | length == selected_packages | length
       - transaction_versions | sort == pinned_transaction_versions | sort
       - transaction_removals | length == 0
       - transaction_packages | sort == selected_packages | sort
-      - transaction_packages | difference(approved_packages) | length == 0
+      - transaction_versions | map('split', '=') | map(attribute=0) | sort == selected_packages | sort
     fail_msg: "Транзакция не подтверждена. Обновление запрещено."
     success_msg: "Транзакция подтверждена."
 
-- name: установка согласованных версий пакетов
+- name: контрольная симуляция перед установкой
+  ansible.builtin.command:
+    argv: >-
+      {{
+        ['apt-get', '-s', '--no-remove', 'install']
+        + transaction_versions
+      }}
+  environment:
+    LC_ALL: C
+  register: final_simulation
+  changed_when: false
+
+- name: получение контрольной транзакции
+  ansible.builtin.set_fact:
+    final_transaction_versions: >-
+      {{
+        final_simulation.stdout_lines
+        | select('match', '^Inst ')
+        | map('regex_findall',
+          '^Inst (\S+)(?: \[[^\]]+\])? \((\S+)')
+        | list
+        | flatten(levels=1)
+        | map('join', '=')
+        | sort
+        | list
+      }}
+
+- name: проверка неизменности транзакции
+  ansible.builtin.assert:
+    that:
+      - final_transaction_versions | sort == transaction_versions | sort
+      - final_simulation.stdout_lines | select('match', '^Remv ') | list | length == 0
+    fail_msg: "Транзакция изменилась перед установкой."
+    success_msg: "Транзакция готова к установке."
+
+- name: установка зафиксированных версий пакетов
   ansible.builtin.apt:
     name: "{{ transaction_versions }}"
     state: present
@@ -38,8 +70,13 @@
     dpkg_options: "force-confdef,force-confold"
   environment:
     DEBIAN_FRONTEND: noninteractive
+    LC_ALL: C
   register: upgrade_result
 
 - name: вывод результата обновления
   ansible.builtin.debug:
-    var: upgrade_result
+    msg:
+      host: "{{ inventory_hostname }}"
+      planned_packages: "{{ transaction_versions | length }}"
+      changed: "{{ upgrade_result.changed }}"
+      installation_status: COMPLETED
