@@ -24,32 +24,46 @@
   register: apt_check_after
   changed_when: false
 
-- name: получение фактически установленных версий пакетов
-  ansible.builtin.command:
-    argv:
-      - dpkg-query
-      - -W
-      - '-f=${Status}\t${Version}\n'
-      - "{{ item.split('=')[0] }}"
-    expand_argument_vars: false
-  loop: "{{ transaction_versions }}"
-  register: installed_versions_after
-  changed_when: false
+- name: инициализация списка проверенных пакетов
+  ansible.builtin.set_fact:
+    verified_packages: []
 
-- name: проверка соответствия установленных версий
-  ansible.builtin.assert:
-    that:
-      - item.rc == 0
-      - item.stdout.split('\t')[0] == 'install ok installed'
-      - item.stdout.split('\t')[-1] | trim == item.item.split('=')[1]
-    fail_msg: >-
-      Версия пакета не соответствует согласованной транзакции.
-      Ожидалось: {{ item.item }}.
-      Получено: {{ item.stdout }}.
-    success_msg: "Подтверждена установка {{ item.item }}"
-  loop: "{{ installed_versions_after.results | default([]) }}"
-  loop_control:
-    label: "{{ item.item }}"
+- name: проверка установленных пакетов
+  when:
+    - apply_updates | bool
+    - transaction_versions | length > 0
+  block:
+
+    - name: получение фактически установленных версий пакетов
+      ansible.builtin.command:
+        argv:
+          - dpkg-query
+          - -W
+          - '-f=${Status}\t${Version}\n'
+          - "{{ item.split('=')[0] }}"
+        expand_argument_vars: false
+      loop: "{{ transaction_versions }}"
+      register: installed_versions_after
+      changed_when: false
+
+    - name: проверка соответствия установленных версий
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+          - item.stdout.split('\t')[0] == 'install ok installed'
+          - item.stdout.split('\t')[-1] | trim == item.item.split('=')[1]
+        fail_msg: >-
+          Версия пакета не соответствует согласованной транзакции.
+          Ожидалось: {{ item.item }}.
+          Получено: {{ item.stdout }}.
+        success_msg: "Подтверждена установка {{ item.item }}"
+      loop: "{{ installed_versions_after.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: сохранение списка проверенных пакетов
+      ansible.builtin.set_fact:
+        verified_packages: "{{ transaction_versions }}"
 
 - name: проверка версии linux
   ansible.builtin.command:
@@ -168,7 +182,8 @@
 - name: проверка работоспособности docker
   when: >-
     (docker_containers_before.rc | default(1) == 0) or
-    (critical_containers | length > 0)
+    (critical_containers | length > 0) or
+    ('docker.service' in critical_services)
   block:
 
     - name: проверка состояния docker service
@@ -190,6 +205,8 @@
         argv:
           - docker
           - info
+          - --format
+          - "{% raw %}{{.ServerVersion}}{% endraw %}"
       register: docker_info_after
       changed_when: false
       retries: 6
@@ -231,31 +248,8 @@
     - name: проверка состояния контейнеров
       ansible.builtin.import_tasks: docker_healthcheck.yml
 
-- name: проверка доступности tcp портов
-  ansible.builtin.wait_for:
-    host: "{{ item.host | default('127.0.0.1') }}"
-    port: "{{ item.port | int }}"
-    state: started
-    connect_timeout: 5
-    timeout: 60
-  loop: "{{ healthcheck_tcp_ports }}"
-  loop_control:
-    label: "{{ item.host | default('127.0.0.1') }}:{{ item.port }}"
-  register: tcp_healthcheck_after
-  changed_when: false
-
-- name: проверка http endpoints
-  ansible.builtin.uri:
-    url: "{{ item }}"
-    method: GET
-    status_code: 200
-    timeout: 15
-    validate_certs: true
-  register: http_healthcheck
-  retries: 5
-  delay: 10
-  until: http_healthcheck.status | default(0) == 200
-  loop: "{{ healthcheck_urls }}"
+- name: проверка сетевой доступности
+  ansible.builtin.import_tasks: network_healthcheck.yml
 
 - name: проверка отложенной перезагрузки
   ansible.builtin.stat:
@@ -266,6 +260,9 @@
   ansible.builtin.debug:
     msg:
       host: "{{ inventory_hostname }}"
+
+      execution_mode: >-
+        {{ 'UPDATE' if apply_updates | bool else 'SIMULATION' }}
 
       linux_release_before: "{{ linux_release_before.stdout }}"
       linux_release_after: "{{ linux_release_after.stdout }}"
@@ -283,8 +280,11 @@
       compose_after: >-
         {{ docker_compose_after.stdout if docker_compose_after.rc == 0 else 'not available' }}
 
-      verified_packages_count: "{{ transaction_versions | length }}"
-      verified_packages: "{{ transaction_versions }}"
+      planned_packages_count: "{{ transaction_versions | length }}"
+      planned_packages: "{{ transaction_versions }}"
+
+      verified_packages_count: "{{ verified_packages | length }}"
+      verified_packages: "{{ verified_packages }}"
 
       failed_services_before: "{{ failed_units_before }}"
       failed_services_after: "{{ failed_units_after }}"

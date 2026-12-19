@@ -39,6 +39,13 @@
               Обновление запрещено.
             success_msg: "Обновление согласовано."
 
+        - name: начало предварительной проверки работоспособности
+          ansible.builtin.debug:
+            msg: "PRE-UPDATE HEALTHCHECK STARTED"
+
+        - name: обновление информации о сервисах перед установкой
+          ansible.builtin.service_facts:
+
         - name: проверка критических сервисов перед обновлением
           ansible.builtin.assert:
             that:
@@ -50,8 +57,32 @@
             success_msg: "Критический сервис {{ item }} работает."
           loop: "{{ critical_services }}"
 
+        - name: проверка docker daemon перед обновлением
+          ansible.builtin.command:
+            argv:
+              - docker
+              - info
+              - --format
+              - "{% raw %}{{.ServerVersion}}{% endraw %}"
+          register: docker_info_before_update
+          changed_when: false
+          retries: 6
+          delay: 10
+          until: docker_info_before_update.rc == 0
+          when: >-
+            (docker_before.rc | default(1) == 0) or
+            (critical_containers | length > 0) or
+            ('docker.service' in critical_services)
+
         - name: проверка контейнеров перед обновлением
           ansible.builtin.import_tasks: ../tasks/docker_healthcheck.yml
+
+        - name: проверка сетевой доступности перед обновлением
+          ansible.builtin.import_tasks: ../tasks/network_healthcheck.yml
+
+        - name: завершение предварительной проверки работоспособности
+          ansible.builtin.debug:
+            msg: "PRE-UPDATE HEALTHCHECK PASSED"
 
         - name: установка обновлений
           ansible.builtin.import_tasks: ../tasks/upgrade.yml
@@ -67,6 +98,13 @@
       when:
         - apply_updates | bool
         - selected_packages | length == 0
+
+    - name: начало итоговой проверки работоспособности
+      ansible.builtin.debug:
+        msg: "FINAL HEALTHCHECK STARTED"
+      when: >-
+        (apply_updates | bool) or
+        (run_healthcheck | bool)
 
     - name: проверка работоспособности инфраструктуры
       ansible.builtin.import_tasks: ../tasks/healthcheck.yml

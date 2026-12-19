@@ -1,0 +1,29 @@
+---
+- name: проверка доступности tcp портов
+  ansible.builtin.wait_for:
+    host: "{{ item.host | default('127.0.0.1') }}"
+    port: "{{ item.port | int }}"
+    state: started
+    connect_timeout: 5
+    timeout: 60
+  loop: "{{ healthcheck_tcp_ports }}"
+  loop_control:
+    label: "{{ item.host | default('127.0.0.1') }}:{{ item.port }}"
+  register: tcp_healthcheck_result
+  changed_when: false
+
+- name: проверка http endpoints
+  ansible.builtin.uri:
+    url: "{{ item }}"
+    method: GET
+    status_code: 200
+    timeout: 15
+    validate_certs: true
+  register: http_healthcheck_result
+  retries: 5
+  delay: 10
+  until: http_healthcheck_result.status | default(0) == 200
+  loop: "{{ healthcheck_urls }}"
+  loop_control:
+    label: "{{ item }}"
+  changed_when: false
