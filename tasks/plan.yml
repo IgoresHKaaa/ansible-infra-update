@@ -211,9 +211,15 @@
         that:
           - transaction_removals | length == 0
           - transaction_packages | difference(selected_packages) | length == 0
+          - selected_packages | difference(transaction_packages) | length == 0
         fail_msg: >-
-          Обнаружено удаление пакетов или обновление
-          несогласованных зависимостей.
+          Транзакция заблокирована.
+          Пакеты для удаления:
+          {{ transaction_removals }}.
+          Несогласованные зависимости:
+          {{ transaction_packages | difference(selected_packages) }}.
+          Отсутствующие выбранные пакеты:
+          {{ selected_packages | difference(transaction_packages) }}.
         success_msg: "Проверка выбранной транзакции пройдена."
 
     - name: вывод итоговой транзакции
