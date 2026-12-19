@@ -42,7 +42,7 @@
     planned_kernel_packages: >-
       {{
         planned_packages
-        | select('match', '^linux-(image|headers|modules|generic|virtual|aws|azure|gcp|kvm|lowlatency)')
+        | select('match', '^linux-(image|headers|modules|main-modules|tools|cloud-tools|generic|virtual|aws|azure|gcp|kvm|lowlatency)')
         | sort
         | list
       }}

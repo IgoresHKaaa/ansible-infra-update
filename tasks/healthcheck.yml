@@ -81,6 +81,35 @@
   register: kernel_after
   changed_when: false
 
+- name: определение установленных образов ядра из транзакции
+  ansible.builtin.set_fact:
+    updated_kernel_images: >-
+      {{
+        transaction_versions
+        | map('split', '=')
+        | map(attribute=0)
+        | select('match', '^linux-image-(unsigned-)?[0-9]')
+        | map('regex_replace', '^linux-image-(unsigned-)?', '')
+        | map('regex_replace', ':.*$', '')
+        | list
+      }}
+
+- name: проверка загрузки обновленного ядра
+  ansible.builtin.assert:
+    that:
+      - kernel_after.stdout in updated_kernel_images
+    fail_msg: >-
+      Сервер не загрузился с обновленным ядром.
+      Ожидалось: {{ updated_kernel_images }}.
+      Фактически: {{ kernel_after.stdout }}.
+    success_msg: >-
+      Сервер успешно загрузился с обновленным
+      ядром {{ kernel_after.stdout }}.
+  when:
+    - apply_updates | bool
+    - reboot_result.changed | default(false)
+    - updated_kernel_images | length > 0
+
 - name: получение списка неисправных сервисов
   ansible.builtin.command:
     argv:
