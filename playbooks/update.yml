@@ -1,4 +1,3 @@
-
 ---
 - name: обновление инфраструктуры
   hosts: all
@@ -37,8 +36,11 @@
         - name: перезагрузка при необходимости
           ansible.builtin.import_tasks: ../tasks/reboot.yml
 
-        - name: проверка работоспособности инфраструктуры
-          ansible.builtin.import_tasks: ../tasks/healthcheck.yml
+    - name: проверка работоспособности инфраструктуры
+      ansible.builtin.import_tasks: ../tasks/healthcheck.yml
+      when: >-
+        (apply_updates | bool) or
+        (run_healthcheck | bool)
 
     - name: завершение симуляции
       ansible.builtin.debug:

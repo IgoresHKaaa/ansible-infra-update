@@ -30,6 +30,7 @@ min_boot_free_mb: 300
 min_var_free_mb: 2048
 
 # проверка работоспособности
+run_healthcheck: false
 critical_services: []
 healthcheck_urls: []
 healthcheck_tcp_ports: []
