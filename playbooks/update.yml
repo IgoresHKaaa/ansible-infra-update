@@ -132,7 +132,7 @@
         (run_healthcheck | bool)
 
     - name: проверка работоспособности инфраструктуры
-      ansible.builtin.import_tasks: ../tasks/healthcheck.yml
+      ansible.builtin.include_tasks: ../tasks/healthcheck.yml
       when: >-
         (apply_updates | bool) or
         (run_healthcheck | bool)
