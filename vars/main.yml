@@ -36,6 +36,7 @@ healthcheck_urls: []
 healthcheck_tcp_ports: []
 
 # проверка контейнеров
+critical_containers: []
 check_docker_health: true
 docker_health_retries: 12
 docker_health_delay: 10

@@ -1,0 +1,67 @@
+---
+- name: инициализация отчета о контейнерах
+  ansible.builtin.set_fact:
+    docker_health_report: []
+
+- name: формирование списка проверяемых контейнеров
+  ansible.builtin.set_fact:
+    docker_health_targets: >-
+      {{
+        (
+          (docker_containers_before.stdout_lines | default([])) +
+          critical_containers
+        ) | unique | list
+      }}
+
+- name: получение состояния контейнеров
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --type
+      - container
+      - --format
+      - >-
+        {% raw %}{{.Id}}|{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}{% endraw %}
+      - "{{ item }}"
+  loop: "{{ docker_health_targets }}"
+  loop_control:
+    label: "{{ item }}"
+  register: docker_health_result
+  changed_when: false
+  retries: "{{ docker_health_retries }}"
+  delay: "{{ docker_health_delay }}"
+  until: >-
+    docker_health_result.rc == 0 and
+    docker_health_result.stdout.split('|') | length == 4 and
+    docker_health_result.stdout.split('|')[2] == 'running' and
+    (
+      not (check_docker_health | bool) or
+      docker_health_result.stdout.split('|')[3]
+      in ['healthy', 'not-configured']
+    )
+
+- name: формирование отчета о здоровье контейнеров
+  ansible.builtin.set_fact:
+    docker_health_report: >-
+      {{
+        docker_health_report +
+        [{
+          'id': container_fields[0][:12],
+          'name': container_fields[1],
+          'state': container_fields[2],
+          'health': container_fields[3]
+        }]
+      }}
+  vars:
+    container_fields: "{{ item.stdout.split('|') }}"
+  loop: "{{ docker_health_result.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: >-
+    container_fields[0][:12] not in
+    (docker_health_report | map(attribute='id') | list)
+
+- name: вывод состояния здоровья контейнеров
+  ansible.builtin.debug:
+    var: docker_health_report

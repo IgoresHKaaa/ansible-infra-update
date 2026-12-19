@@ -30,6 +30,20 @@
               - approved_packages | length > 0
             fail_msg: "Список согласованных пакетов отсутствует."
 
+        - name: проверка критических сервисов перед обновлением
+          ansible.builtin.assert:
+            that:
+              - item in ansible_facts.services
+              - ansible_facts.services.get(item, {}).get('state', '') == 'running'
+            fail_msg: >-
+              Критический сервис {{ item }} не работает.
+              Обновление запрещено.
+            success_msg: "Критический сервис {{ item }} работает."
+          loop: "{{ critical_services }}"
+
+        - name: проверка контейнеров перед обновлением
+          ansible.builtin.import_tasks: ../tasks/docker_healthcheck.yml
+
         - name: установка обновлений
           ansible.builtin.import_tasks: ../tasks/upgrade.yml
 
