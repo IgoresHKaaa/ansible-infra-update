@@ -1,0 +1,33 @@
+---
+# разрешения на обновление
+apply_updates: false
+allow_reboot: false
+backup_verified: false
+maintenance_confirmed: false
+
+# согласованные пакеты
+approved_packages: []
+approved_package_versions: []
+
+# режим предварительной проверки
+preflight_only: false
+
+# итоговая проверка работоспособности
+run_healthcheck: true
+
+# критические сервисы
+critical_services:
+  - docker.service
+  - containerd.service
+
+# критические контейнеры
+critical_containers: []
+
+# проверка docker health
+check_docker_health: true
+
+# проверка tcp-портов
+healthcheck_tcp_ports: []
+
+# проверка HTTP endpoints
+healthcheck_urls: []

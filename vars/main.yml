@@ -4,16 +4,6 @@ supported_releases:
   "24.04": noble
   "26.04": resolute
 
-# разрешения на обновление
-apply_updates: false
-allow_reboot: false
-backup_verified: false
-maintenance_confirmed: false
-
-# согласованные пакеты
-approved_packages: []
-approved_package_versions: []
-
 # настройки apt
 apt_cache_valid_time: 3600
 apt_lock_timeout: 120
@@ -22,12 +12,6 @@ apt_lock_timeout: 120
 min_root_free_mb: 2048
 min_boot_free_mb: 300
 min_var_free_mb: 2048
-
-# режим предварительной проверки
-preflight_only: false
-
-# проверка работоспособности
-run_healthcheck: false
 
 # параметры проверки контейнеров
 docker_health_retries: 12
