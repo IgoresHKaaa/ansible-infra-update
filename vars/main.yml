@@ -29,6 +29,9 @@ min_root_free_mb: 2048
 min_boot_free_mb: 300
 min_var_free_mb: 2048
 
+# режим предварительной проверки
+preflight_only: false
+
 # проверка работоспособности
 run_healthcheck: false
 critical_services: []

@@ -11,6 +11,18 @@
     - ../vars/main.yml
 
   tasks:
+    - name: проверка режима выполнения
+      ansible.builtin.assert:
+        that:
+          - not ((preflight_only | bool) and (apply_updates | bool))
+          - not ((preflight_only | bool) and (run_healthcheck | bool))
+          - not ansible_check_mode
+        fail_msg: >-
+          Выбрана несовместимая комбинация режимов.
+          Проверьте preflight_only, apply_updates и run_healthcheck.
+          Использование Ansible check mode не поддерживается.
+        success_msg: "Режим выполнения корректен."
+
     - name: предварительная проверка
       ansible.builtin.import_tasks: ../tasks/precheck.yml
 
@@ -20,24 +32,30 @@
     - name: подготовка к обновлению
       ansible.builtin.import_tasks: ../tasks/plan.yml
 
-    - name: выполнение обновления инфраструктуры
+    - name: проверка согласования пакетов
+      ansible.builtin.assert:
+        that:
+          - approved_packages | length > 0
+          - selected_packages | difference(approved_packages) | length == 0
+          - backup_verified | bool
+          - maintenance_confirmed | bool
+          - not ansible_check_mode
+        fail_msg: >-
+          Не получены необходимые разрешения.
+          Обновление запрещено.
+        success_msg: "Обновление согласовано."
       when:
         - apply_updates | bool
         - selected_packages | length > 0
-      block:
 
-        - name: проверка согласования пакетов
-          ansible.builtin.assert:
-            that:
-              - approved_packages | length > 0
-              - selected_packages | difference(approved_packages) | length == 0
-              - backup_verified | bool
-              - maintenance_confirmed | bool
-              - not ansible_check_mode
-            fail_msg: >-
-              Не получены необходимые разрешения.
-              Обновление запрещено.
-            success_msg: "Обновление согласовано."
+    - name: предварительная проверка работоспособности
+      when: >-
+        (preflight_only | bool) or
+        (
+          (apply_updates | bool) and
+          (selected_packages | length > 0)
+        )
+      block:
 
         - name: начало предварительной проверки работоспособности
           ansible.builtin.debug:
@@ -84,6 +102,13 @@
           ansible.builtin.debug:
             msg: "PRE-UPDATE HEALTHCHECK PASSED"
 
+    - name: выполнение обновления инфраструктуры
+      when:
+        - apply_updates | bool
+        - not (preflight_only | bool)
+        - selected_packages | length > 0
+      block:
+
         - name: установка обновлений
           ansible.builtin.import_tasks: ../tasks/upgrade.yml
 
@@ -112,7 +137,26 @@
         (apply_updates | bool) or
         (run_healthcheck | bool)
 
+    - name: завершение предварительной проверки
+      ansible.builtin.debug:
+        msg:
+          execution_mode: PREFLIGHT_ONLY
+          host: "{{ inventory_hostname }}"
+          planned_packages: "{{ transaction_versions }}"
+          planned_packages_count: "{{ transaction_versions | length }}"
+          critical_services_checked: "{{ critical_services }}"
+          critical_containers_checked: "{{ critical_containers }}"
+          docker_health_checked: "{{ docker_health_report | default([]) }}"
+          tcp_ports_checked: "{{ healthcheck_tcp_ports }}"
+          http_endpoints_checked: "{{ healthcheck_urls }}"
+          preflight: PASSED
+          update_performed: false
+          reboot_performed: false
+      when: preflight_only | bool
+
     - name: завершение симуляции
       ansible.builtin.debug:
         msg: "Симуляция завершена. Установка пакетов не выполнялась."
-      when: not (apply_updates | bool)
+      when:
+        - not (apply_updates | bool)
+        - not (preflight_only | bool)
