@@ -62,7 +62,12 @@
 - Проверка HTTP endpoints при наличии настроек.
 - Проверка необходимости отложенной перезагрузки.
 
-## Semaphore Variable Groups
+## Как установить?
+
+В semaphore нужно добавить playbook:
+- playbooks/update.yml 
+
+и потом добавить 2 группы переменных, где "infra simulation" - симуляция и аудит установки, а "infra update" - полная установка
 
 ### Infra Simulation
 
