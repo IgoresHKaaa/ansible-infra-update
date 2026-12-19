@@ -62,10 +62,11 @@
 - name: проверка готовности пакетов к обновлению
   ansible.builtin.assert:
     that:
+      - dpkg_audit.rc == 0
       - dpkg_audit.stdout | trim | length == 0
       - apt_check.rc == 0
     fail_msg: "Обнаружены проблемы пакетного менеджера"
-  when: apply_updates | bool
+  when: (apply_updates | bool) or (preflight_only | bool)
 
 - name: проверка достаточного места для обновления
   ansible.builtin.assert:
@@ -75,7 +76,7 @@
   loop: "{{ disk_check.results }}"
   loop_control:
     label: "{{ item.item.path }}"
-  when: apply_updates | bool
+  when: (apply_updates | bool) or (preflight_only | bool)
 
 - name: обновление кеша apt
   ansible.builtin.apt:

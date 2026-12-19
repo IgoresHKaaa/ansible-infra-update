@@ -48,6 +48,46 @@
         - apply_updates | bool
         - selected_packages | length > 0
 
+    - name: проверка формата согласованных версий
+      ansible.builtin.assert:
+        that:
+          - approved_package_versions | type_debug == 'list'
+          - approved_packages | type_debug == 'list'
+          - approved_package_versions | reject('string') | list | length == 0
+          - approved_package_versions | reject('match', '^[^\s=]+=[^\s=]+$') | list | length == 0
+          - approved_package_versions | map('split', '=') | map(attribute=0) | list | length == approved_package_versions | map('split', '=') | map(attribute=0) | unique | list | length
+          - approved_package_versions | map('split', '=') | map(attribute=0) | sort == approved_packages | unique | sort
+        fail_msg: "Укажите одну точную версию для каждого согласованного пакета."
+      when:
+        - apply_updates | bool
+        - (selected_packages | length > 0) or (approved_packages | length > 0) or (approved_package_versions | length > 0)
+
+    - name: проверка согласованных версий транзакции
+      ansible.builtin.assert:
+        that:
+          - transaction_versions | difference(approved_package_versions) | length == 0
+        fail_msg: >-
+          Версии не согласованы. План: {{ transaction_versions }}.
+          Согласовано: {{ approved_package_versions }}.
+        success_msg: "Все версии транзакции согласованы."
+      when: apply_updates | bool
+
+    - name: проверка согласованных пакетов вне транзакции
+      ansible.builtin.command:
+        argv:
+          - dpkg-query
+          - -W
+          - '-f=${Status}\t${Version}'
+          - "{{ item.split('=')[0] }}"
+        expand_argument_vars: false
+      loop: "{{ approved_package_versions | difference(transaction_versions) | sort }}"
+      register: approved_installed_result
+      changed_when: false
+      failed_when: >-
+        approved_installed_result.rc != 0 or
+        approved_installed_result.stdout != ('install ok installed\t' ~ item.split('=')[1])
+      when: apply_updates | bool
+
     - name: предварительная проверка работоспособности
       when: >-
         (preflight_only | bool) or

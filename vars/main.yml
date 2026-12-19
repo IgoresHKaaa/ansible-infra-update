@@ -19,6 +19,7 @@ update_apt_packages: false
 
 # согласованные пакеты
 approved_packages: []
+approved_package_versions: []
 
 # настройки apt
 apt_cache_valid_time: 3600

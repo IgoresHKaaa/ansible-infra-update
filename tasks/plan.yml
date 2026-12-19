@@ -148,6 +148,10 @@
       }}
   when: update_linux_release | bool
 
+- name: сохранение списка пакетов до фильтрации
+  ansible.builtin.set_fact:
+    requested_packages: "{{ selected_packages | unique | sort | list }}"
+
 - name: применение ограничений согласованных пакетов
   ansible.builtin.set_fact:
     selected_packages: >-
@@ -165,6 +169,7 @@
 - name: вывод выбранных пакетов
   ansible.builtin.debug:
     msg:
+      excluded_packages: "{{ requested_packages | difference(selected_packages) | sort }}"
       total_selected: "{{ selected_packages | length }}"
       selected_packages: "{{ selected_packages }}"
 

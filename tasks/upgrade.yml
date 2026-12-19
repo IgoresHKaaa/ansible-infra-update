@@ -15,6 +15,7 @@
 - name: проверка зафиксированной транзакции
   ansible.builtin.assert:
     that:
+      - transaction_versions | difference(approved_package_versions) | length == 0
       - transaction_versions | length > 0
       - transaction_versions | length == selected_packages | length
       - transaction_versions | sort == pinned_transaction_versions | sort
