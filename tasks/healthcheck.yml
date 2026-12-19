@@ -1,11 +1,11 @@
 ---
-- name: Gather updated system facts
+- name: получение обновленной информации о системе
   ansible.builtin.setup:
 
-- name: Gather updated service facts
+- name: получение обновленной информации о сервисах
   ansible.builtin.service_facts:
 
-- name: Check package database
+- name: проверка целостности пакетной базы
   ansible.builtin.command:
     argv:
       - dpkg
@@ -16,7 +16,7 @@
     dpkg_audit_after.rc != 0 or
     dpkg_audit_after.stdout | trim | length > 0
 
-- name: Check APT dependencies
+- name: проверка зависимостей apt
   ansible.builtin.command:
     argv:
       - apt-get
@@ -24,7 +24,34 @@
   register: apt_check_after
   changed_when: false
 
-- name: Check Linux release
+- name: получение фактически установленных версий пакетов
+  ansible.builtin.command:
+    argv:
+      - dpkg-query
+      - -W
+      - '-f=${Status}\t${Version}\n'
+      - "{{ item.split('=')[0] }}"
+    expand_argument_vars: false
+  loop: "{{ transaction_versions }}"
+  register: installed_versions_after
+  changed_when: false
+
+- name: проверка соответствия установленных версий
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+      - item.stdout.split('\t')[0] == 'install ok installed'
+      - item.stdout.split('\t')[-1] | trim == item.item.split('=')[1]
+    fail_msg: >-
+      Версия пакета не соответствует согласованной транзакции.
+      Ожидалось: {{ item.item }}.
+      Получено: {{ item.stdout }}.
+    success_msg: "Подтверждена установка {{ item.item }}"
+  loop: "{{ installed_versions_after.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: проверка версии linux
   ansible.builtin.command:
     argv:
       - lsb_release
@@ -32,7 +59,7 @@
   register: linux_release_after
   changed_when: false
 
-- name: Check running kernel
+- name: проверка работающего ядра
   ansible.builtin.command:
     argv:
       - uname
@@ -40,7 +67,7 @@
   register: kernel_after
   changed_when: false
 
-- name: Check failed systemd services
+- name: получение списка неисправных сервисов
   ansible.builtin.command:
     argv:
       - systemctl
@@ -52,49 +79,43 @@
   register: failed_services_after
   changed_when: false
 
-- name: Collect failed service names
+- name: определение имен неисправных сервисов
   ansible.builtin.set_fact:
     failed_units_before: >-
       {{
-        (failed_services_before.stdout_lines | default([]))
-        | select('search', '\.service')
-        | map('regex_replace', '^\s*([^ ]+).*', '\\1')
+        failed_services_before.stdout_lines
+        | select('match', '^\s*\S+\.service\s')
+        | map('split')
+        | map(attribute=0)
         | list
       }}
     failed_units_after: >-
       {{
         failed_services_after.stdout_lines
-        | select('search', '\.service')
-        | map('regex_replace', '^\s*([^ ]+).*', '\\1')
+        | select('match', '^\s*\S+\.service\s')
+        | map('split')
+        | map(attribute=0)
         | list
       }}
 
-- name: Verify no new failed services
+- name: проверка отсутствия новых неисправных сервисов
   ansible.builtin.assert:
     that:
-      - >-
-        failed_units_after
-        | difference(failed_units_before)
-        | length == 0
+      - failed_units_after | difference(failed_units_before) | length == 0
     fail_msg: >-
-      New failed services detected:
-      {{
-        failed_units_after
-        | difference(failed_units_before)
-        | join(', ')
-      }}
+      Обнаружены новые неисправные сервисы:
+      {{ failed_units_after | difference(failed_units_before) }}
+    success_msg: "Новые неисправные сервисы отсутствуют."
 
-- name: Verify critical services
+- name: проверка критических сервисов
   ansible.builtin.assert:
     that:
       - item in ansible_facts.services
-      - >-
-        ansible_facts.services[item].state
-        | default('unknown') == 'running'
-    fail_msg: "Critical service {{ item }} is not running."
+      - ansible_facts.services.get(item, {}).get('state', '') == 'running'
+    fail_msg: "Критический сервис {{ item }} не работает."
   loop: "{{ critical_services }}"
 
-- name: Check Docker version
+- name: проверка версии docker
   ansible.builtin.command:
     argv:
       - docker
@@ -103,7 +124,7 @@
   changed_when: false
   failed_when: false
 
-- name: Check Docker Compose version
+- name: проверка версии docker compose plugin
   ansible.builtin.command:
     argv:
       - docker
@@ -113,7 +134,7 @@
   changed_when: false
   failed_when: false
 
-- name: Check standalone Docker Compose
+- name: проверка автономного docker compose
   ansible.builtin.command:
     argv:
       - docker-compose
@@ -122,41 +143,59 @@
   changed_when: false
   failed_when: false
 
-- name: Verify previously installed Docker
+- name: проверка ранее установленного docker
   ansible.builtin.assert:
     that:
       - docker_after.rc == 0
-    fail_msg: "Docker CLI is unavailable after update."
-  when:
-    - docker_before is defined
-    - docker_before.rc | default(1) == 0
+    fail_msg: "Docker CLI недоступен после обновления."
+  when: docker_before.rc | default(1) == 0
 
-- name: Verify previously installed Compose plugin
+- name: проверка ранее установленного docker compose plugin
   ansible.builtin.assert:
     that:
       - docker_compose_after.rc == 0
-    fail_msg: "Docker Compose plugin is unavailable."
-  when:
-    - docker_compose_before is defined
-    - docker_compose_before.rc | default(1) == 0
+    fail_msg: "Docker Compose plugin недоступен после обновления."
+  when: docker_compose_before.rc | default(1) == 0
 
-- name: Verify previously installed standalone Compose
+- name: проверка ранее установленного автономного docker compose
   ansible.builtin.assert:
     that:
       - docker_compose_standalone_after.rc == 0
-    fail_msg: "Standalone Docker Compose is unavailable."
-  when:
-    - docker_compose_standalone_before is defined
-    - docker_compose_standalone_before.rc | default(1) == 0
+    fail_msg: "Автономный Docker Compose недоступен."
+  when: docker_compose_standalone_before.rc | default(1) == 0
 
-- name: Verify Docker containers
+- name: проверка работоспособности docker
   when:
-    - docker_containers_before is defined
     - docker_containers_before.rc | default(1) == 0
     - not (docker_containers_before.skipped | default(false))
   block:
 
-    - name: Get running Docker containers
+    - name: проверка состояния docker service
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - docker.service
+      register: docker_service_after
+      changed_when: false
+      retries: 6
+      delay: 10
+      until:
+        - docker_service_after.rc == 0
+        - docker_service_after.stdout == 'active'
+
+    - name: проверка доступности docker daemon
+      ansible.builtin.command:
+        argv:
+          - docker
+          - info
+      register: docker_info_after
+      changed_when: false
+      retries: 6
+      delay: 10
+      until: docker_info_after.rc == 0
+
+    - name: получение списка запущенных контейнеров
       ansible.builtin.command:
         argv:
           - docker
@@ -170,10 +209,10 @@
         - docker_containers_after.rc == 0
         - >-
           docker_containers_before.stdout_lines
-          | difference(docker_containers_after.stdout_lines)
+          | difference(docker_containers_after.stdout_lines | default([]))
           | length == 0
 
-    - name: Verify previously running containers
+    - name: проверка ранее запущенных контейнеров
       ansible.builtin.assert:
         that:
           - >-
@@ -181,10 +220,14 @@
             | difference(docker_containers_after.stdout_lines)
             | length == 0
         fail_msg: >-
-          Previously running Docker containers
-          are missing after update.
+          Не восстановлены контейнеры:
+          {{
+            docker_containers_before.stdout_lines
+            | difference(docker_containers_after.stdout_lines)
+          }}
+        success_msg: "Все ранее запущенные контейнеры восстановлены."
 
-- name: Check application HTTP endpoints
+- name: проверка http endpoints
   ansible.builtin.uri:
     url: "{{ item }}"
     method: GET
@@ -197,29 +240,34 @@
   until: http_healthcheck.status | default(0) == 200
   loop: "{{ healthcheck_urls }}"
 
-- name: Check pending reboot
+- name: проверка отложенной перезагрузки
   ansible.builtin.stat:
     path: /var/run/reboot-required
   register: pending_reboot
 
-- name: Display final infrastructure report
+- name: вывод итогового отчета
   ansible.builtin.debug:
     msg:
       host: "{{ inventory_hostname }}"
-      linux_release_before: >-
-        {{ linux_release_before.stdout | default('unknown') }}
+      linux_release_before: "{{ linux_release_before.stdout }}"
       linux_release_after: "{{ linux_release_after.stdout }}"
-      kernel_before: >-
-        {{ kernel_before.stdout | default('unknown') }}
+      kernel_before: "{{ kernel_before.stdout }}"
       kernel_after: "{{ kernel_after.stdout }}"
       docker_before: >-
-        {{ docker_before.stdout | default('not installed') }}
+        {{ docker_before.stdout if docker_before.rc == 0 else 'not available' }}
       docker_after: >-
         {{ docker_after.stdout if docker_after.rc == 0 else 'not available' }}
       compose_before: >-
-        {{ docker_compose_before.stdout | default('not installed') }}
+        {{ docker_compose_before.stdout if docker_compose_before.rc == 0 else 'not available' }}
       compose_after: >-
         {{ docker_compose_after.stdout if docker_compose_after.rc == 0 else 'not available' }}
-      failed_services: "{{ failed_units_after }}"
+      verified_packages_count: "{{ transaction_versions | length }}"
+      verified_packages: "{{ transaction_versions }}"
+      failed_services_before: "{{ failed_units_before }}"
+      failed_services_after: "{{ failed_units_after }}"
+      running_containers_before: "{{ docker_containers_before.stdout_lines | default([]) }}"
+      running_containers_after: "{{ docker_containers_after.stdout_lines | default([]) }}"
+      reboot_performed: "{{ reboot_result.changed | default(false) }}"
       reboot_pending: "{{ pending_reboot.stat.exists }}"
-      healthcheck: "PASSED"
+      healthcheck: >-
+        {{ 'PENDING_REBOOT' if pending_reboot.stat.exists else 'PASSED' }}

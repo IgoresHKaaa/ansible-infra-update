@@ -1,10 +1,10 @@
 ---
-- name: Check if reboot is required
+- name: проверка необходимости перезагрузки
   ansible.builtin.stat:
     path: /var/run/reboot-required
   register: reboot_required_after
 
-- name: Read packages requiring reboot
+- name: получение списка пакетов требующих перезагрузки
   ansible.builtin.command:
     argv:
       - cat
@@ -14,16 +14,14 @@
   failed_when: false
   when: reboot_required_after.stat.exists
 
-- name: Display reboot information
+- name: вывод информации о перезагрузке
   ansible.builtin.debug:
     msg:
-      reboot_required: >-
-        {{ reboot_required_after.stat.exists }}
-      reboot_allowed: "{{ allow_reboot }}"
-      packages: >-
-        {{ reboot_packages.stdout_lines | default([]) }}
+      reboot_required: "{{ reboot_required_after.stat.exists }}"
+      reboot_allowed: "{{ allow_reboot | bool }}"
+      packages: "{{ reboot_packages.stdout_lines | default([]) }}"
 
-- name: Reboot server
+- name: перезагрузка сервера
   ansible.builtin.reboot:
     msg: "Reboot initiated by Ansible infrastructure update"
     connect_timeout: 10
@@ -37,25 +35,35 @@
     - allow_reboot | bool
     - reboot_required_after.stat.exists
 
-- name: Wait for server connection
-  ansible.builtin.wait_for_connection:
-    timeout: "{{ reboot_timeout }}"
-  when:
-    - reboot_result is defined
-    - reboot_result.changed | default(false)
-
-- name: Refresh system facts
+- name: обновление информации о системе
   ansible.builtin.setup:
 
-- name: Display current kernel
-  ansible.builtin.debug:
-    msg: "Running kernel: {{ ansible_facts['kernel'] }}"
+- name: повторная проверка необходимости перезагрузки
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: reboot_status_after
 
-- name: Warn about pending reboot
+- name: проверка результата перезагрузки
+  ansible.builtin.assert:
+    that:
+      - not reboot_status_after.stat.exists
+    fail_msg: "После перезагрузки система по-прежнему требует перезагрузку."
+    success_msg: "Перезагрузка успешно завершена."
+  when: reboot_result.changed | default(false)
+
+- name: вывод версии работающего ядра
+  ansible.builtin.debug:
+    msg:
+      kernel_before: "{{ kernel_before.stdout }}"
+      kernel_after: "{{ ansible_facts.kernel }}"
+      reboot_performed: "{{ reboot_result.changed | default(false) }}"
+      reboot_pending: "{{ reboot_status_after.stat.exists }}"
+
+- name: предупреждение об отложенной перезагрузке
   ansible.builtin.debug:
     msg: >-
-      WARNING: Reboot is required but automatic
-      reboot is disabled.
+      WARNING: Система требует перезагрузку,
+      но автоматическая перезагрузка запрещена.
   when:
-    - reboot_required_after.stat.exists
+    - reboot_status_after.stat.exists
     - not (allow_reboot | bool)
