@@ -21,14 +21,23 @@
       ansible.builtin.import_tasks: ../tasks/plan.yml
 
     - name: выполнение обновления инфраструктуры
-      when: apply_updates | bool
+      when:
+        - apply_updates | bool
+        - selected_packages | length > 0
       block:
 
         - name: проверка согласования пакетов
           ansible.builtin.assert:
             that:
               - approved_packages | length > 0
-            fail_msg: "Список согласованных пакетов отсутствует."
+              - selected_packages | difference(approved_packages) | length == 0
+              - backup_verified | bool
+              - maintenance_confirmed | bool
+              - not ansible_check_mode
+            fail_msg: >-
+              Не получены необходимые разрешения.
+              Обновление запрещено.
+            success_msg: "Обновление согласовано."
 
         - name: проверка критических сервисов перед обновлением
           ansible.builtin.assert:
@@ -49,6 +58,15 @@
 
         - name: перезагрузка при необходимости
           ansible.builtin.import_tasks: ../tasks/reboot.yml
+
+    - name: отсутствие транзакции обновления
+      ansible.builtin.debug:
+        msg: >-
+          Нет выбранных пакетов для обновления.
+          Установка и перезагрузка не выполняются.
+      when:
+        - apply_updates | bool
+        - selected_packages | length == 0
 
     - name: проверка работоспособности инфраструктуры
       ansible.builtin.import_tasks: ../tasks/healthcheck.yml
