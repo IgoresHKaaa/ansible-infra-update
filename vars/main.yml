@@ -1,37 +1,43 @@
 ---
-#поддерживаемые версии
+# поддерживаемые версии
 supported_releases:
   "24.04": noble
   "26.04": resolute
-  
-#разрешения на обновление
+
+# разрешения на обновление
 apply_updates: false
 allow_reboot: false
 backup_verified: false
 maintenance_confirmed: false
 
-#компоненты обновления
+# компоненты обновления
 update_kernel: false
 update_linux_release: false
 update_docker: false
 update_docker_compose: false
 update_apt_packages: false
 
-#согласованные версии
+# согласованные пакеты
 approved_packages: []
 
-#настройки apt
+# настройки apt
 apt_cache_valid_time: 3600
 apt_lock_timeout: 120
 
-#минимальное свободное место 
+# минимальное свободное место
 min_root_free_mb: 2048
 min_boot_free_mb: 300
 min_var_free_mb: 2048
 
-#проверка работоспособности
+# проверка работоспособности
 critical_services: []
 healthcheck_urls: []
+healthcheck_tcp_ports: []
 
-#параметры перезагрузки
+# проверка контейнеров
+check_docker_health: true
+docker_health_retries: 12
+docker_health_delay: 10
+
+# параметры перезагрузки
 reboot_timeout: 600

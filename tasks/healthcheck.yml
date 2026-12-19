@@ -1,3 +1,4 @@
+
 ---
 - name: получение обновленной информации о системе
   ansible.builtin.setup:
@@ -113,6 +114,7 @@
       - item in ansible_facts.services
       - ansible_facts.services.get(item, {}).get('state', '') == 'running'
     fail_msg: "Критический сервис {{ item }} не работает."
+    success_msg: "Критический сервис {{ item }} работает."
   loop: "{{ critical_services }}"
 
 - name: проверка версии docker
@@ -227,6 +229,67 @@
           }}
         success_msg: "Все ранее запущенные контейнеры восстановлены."
 
+    - name: проверка состояния здоровья контейнеров
+      ansible.builtin.command:
+        argv:
+          - docker
+          - inspect
+          - "{{ item }}"
+      loop: "{{ docker_containers_before.stdout_lines }}"
+      register: docker_health_after
+      changed_when: false
+      retries: "{{ docker_health_retries }}"
+      delay: "{{ docker_health_delay }}"
+      until: >-
+        docker_health_after.rc == 0 and
+        (docker_health_after.stdout | from_json | first).State.Running and
+        (
+          (docker_health_after.stdout | from_json | first)
+          .State.get('Health', {}).get('Status', 'not-configured')
+        ) in ['healthy', 'not-configured']
+      when: check_docker_health | bool
+      no_log: true
+
+    - name: формирование отчета о здоровье контейнеров
+      ansible.builtin.set_fact:
+        docker_health_report: >-
+          {{
+            (docker_health_report | default([])) +
+            [{
+              'id': item.item,
+              'name': container_info.Name,
+              'state': container_info.State.Status,
+              'health': container_info.State.get('Health', {}).get(
+                'Status', 'not-configured'
+              )
+            }]
+          }}
+      vars:
+        container_info: "{{ item.stdout | from_json | first }}"
+      loop: "{{ docker_health_after.results | default([]) }}"
+      when:
+        - check_docker_health | bool
+        - not (item.skipped | default(false))
+      no_log: true
+
+    - name: вывод состояния здоровья контейнеров
+      ansible.builtin.debug:
+        var: docker_health_report
+      when: check_docker_health | bool
+
+- name: проверка доступности tcp портов
+  ansible.builtin.wait_for:
+    host: "{{ item.host | default('127.0.0.1') }}"
+    port: "{{ item.port | int }}"
+    state: started
+    connect_timeout: 5
+    timeout: 60
+  loop: "{{ healthcheck_tcp_ports }}"
+  loop_control:
+    label: "{{ item.host | default('127.0.0.1') }}:{{ item.port }}"
+  register: tcp_healthcheck_after
+  changed_when: false
+
 - name: проверка http endpoints
   ansible.builtin.uri:
     url: "{{ item }}"
@@ -249,25 +312,39 @@
   ansible.builtin.debug:
     msg:
       host: "{{ inventory_hostname }}"
+
       linux_release_before: "{{ linux_release_before.stdout }}"
       linux_release_after: "{{ linux_release_after.stdout }}"
+
       kernel_before: "{{ kernel_before.stdout }}"
       kernel_after: "{{ kernel_after.stdout }}"
+
       docker_before: >-
         {{ docker_before.stdout if docker_before.rc == 0 else 'not available' }}
       docker_after: >-
         {{ docker_after.stdout if docker_after.rc == 0 else 'not available' }}
+
       compose_before: >-
         {{ docker_compose_before.stdout if docker_compose_before.rc == 0 else 'not available' }}
       compose_after: >-
         {{ docker_compose_after.stdout if docker_compose_after.rc == 0 else 'not available' }}
+
       verified_packages_count: "{{ transaction_versions | length }}"
       verified_packages: "{{ transaction_versions }}"
+
       failed_services_before: "{{ failed_units_before }}"
       failed_services_after: "{{ failed_units_after }}"
+
       running_containers_before: "{{ docker_containers_before.stdout_lines | default([]) }}"
       running_containers_after: "{{ docker_containers_after.stdout_lines | default([]) }}"
+
+      critical_services_checked: "{{ critical_services }}"
+      tcp_ports_checked: "{{ healthcheck_tcp_ports }}"
+      http_endpoints_checked: "{{ healthcheck_urls }}"
+      docker_health_checked: "{{ docker_health_report | default([]) }}"
+
       reboot_performed: "{{ reboot_result.changed | default(false) }}"
       reboot_pending: "{{ pending_reboot.stat.exists }}"
+
       healthcheck: >-
         {{ 'PENDING_REBOOT' if pending_reboot.stat.exists else 'PASSED' }}
