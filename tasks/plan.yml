@@ -232,9 +232,11 @@
           {{
             selected_simulation.stdout_lines
             | select('match', '^Inst ')
-            | map('regex_replace',
-              '^Inst (\S+)(?: \[[^\]]+\])? \((\S+).*$',
-              '\\1=\\2')
+            | map('regex_findall',
+              '^Inst (\S+)(?: \[[^\]]+\])? \((\S+)')
+            | list
+            | flatten(levels=1)
+            | map('join', '=')
             | sort
             | list
           }}
@@ -274,9 +276,11 @@
           {{
             pinned_simulation.stdout_lines
             | select('match', '^Inst ')
-            | map('regex_replace',
-              '^Inst (\S+)(?: \[[^\]]+\])? \((\S+).*$',
-              '\\1=\\2')
+            | map('regex_findall',
+              '^Inst (\S+)(?: \[[^\]]+\])? \((\S+)')
+            | list
+            | flatten(levels=1)
+            | map('join', '=')
             | sort
             | list
           }}
