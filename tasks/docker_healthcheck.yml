@@ -2,15 +2,43 @@
 - name: инициализация отчета о контейнерах
   ansible.builtin.set_fact:
     docker_health_report: []
+    docker_health_targets: []
 
 - name: формирование списка проверяемых контейнеров
   ansible.builtin.set_fact:
-    docker_health_targets: >-
+    docker_health_references: >-
       {{
         (
           (docker_containers_before.stdout_lines | default([])) +
           critical_containers
         ) | unique | list
+      }}
+
+- name: получение идентификаторов проверяемых контейнеров
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --type
+      - container
+      - --format
+      - "{% raw %}{{.Id}}{% endraw %}"
+      - "{{ item }}"
+  loop: "{{ docker_health_references }}"
+  loop_control:
+    label: "{{ item }}"
+  register: docker_resolved_containers
+  changed_when: false
+
+- name: формирование уникального списка контейнеров
+  ansible.builtin.set_fact:
+    docker_health_targets: >-
+      {{
+        docker_resolved_containers.results
+        | default([])
+        | map(attribute='stdout')
+        | unique
+        | list
       }}
 
 - name: получение состояния контейнеров
@@ -22,11 +50,11 @@
       - container
       - --format
       - >-
-        {% raw %}{{.Id}}|{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}{% endraw %}
+        {% raw %}{{.Id}}|{{.Name}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}not-configured{{end}}{% endraw %}
       - "{{ item }}"
   loop: "{{ docker_health_targets }}"
   loop_control:
-    label: "{{ item }}"
+    label: "{{ item[:12] }}"
   register: docker_health_result
   changed_when: false
   retries: "{{ docker_health_retries }}"
@@ -57,10 +85,7 @@
     container_fields: "{{ item.stdout.split('|') }}"
   loop: "{{ docker_health_result.results | default([]) }}"
   loop_control:
-    label: "{{ item.item }}"
-  when: >-
-    container_fields[0][:12] not in
-    (docker_health_report | map(attribute='id') | list)
+    label: "{{ container_fields[1] }}"
 
 - name: вывод состояния здоровья контейнеров
   ansible.builtin.debug:
