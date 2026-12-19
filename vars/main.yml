@@ -10,13 +10,6 @@ allow_reboot: false
 backup_verified: false
 maintenance_confirmed: false
 
-# компоненты обновления
-update_kernel: false
-update_linux_release: false
-update_docker: false
-update_docker_compose: false
-update_apt_packages: false
-
 # согласованные пакеты
 approved_packages: []
 approved_package_versions: []
@@ -35,13 +28,8 @@ preflight_only: false
 
 # проверка работоспособности
 run_healthcheck: false
-critical_services: []
-healthcheck_urls: []
-healthcheck_tcp_ports: []
 
-# проверка контейнеров
-critical_containers: []
-check_docker_health: true
+# параметры проверки контейнеров
 docker_health_retries: 12
 docker_health_delay: 10
 
