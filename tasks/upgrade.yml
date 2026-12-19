@@ -9,10 +9,21 @@
     fail_msg: "Не получены необходимые разрешения на обновление."
     success_msg: "Обновление разрешено."
 
-- name: установка выбранных обновлений
+- name: проверка зафиксированной транзакции
+  ansible.builtin.assert:
+    that:
+      - transaction_versions | length > 0
+      - transaction_versions | length == selected_packages | length
+      - transaction_versions | sort == pinned_transaction_versions | sort
+      - transaction_removals | length == 0
+    fail_msg: "Транзакция не подтверждена. Обновление запрещено."
+    success_msg: "Транзакция подтверждена."
+  when: selected_packages | length > 0
+
+- name: установка согласованных версий пакетов
   ansible.builtin.apt:
-    name: "{{ selected_packages }}"
-    state: latest
+    name: "{{ transaction_versions }}"
+    state: present
     update_cache: false
     fail_on_autoremove: true
     allow_downgrade: false
