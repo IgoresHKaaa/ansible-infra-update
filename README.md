@@ -144,3 +144,29 @@
 | `update_docker_compose` | `true` | Обновляет Docker Compose Plugin и пакетные версии автономного Docker Compose |
 | `update_apt_packages` | `true` | Обновляет остальные системные пакеты, управляемые APT |
 | `check_docker_health` | `true` | Включает проверку Docker Health Status контейнеров при выполнении Healthcheck |
+
+### Хосты без Docker или Docker Compose
+
+Один inventory может содержать хосты с разным набором компонентов. Аудит
+определяет наличие Docker Engine по пакетам `docker-ce`, `docker.io` или
+исполняемому файлу `dockerd`. Один Docker CLI не требует локального daemon.
+Compose определяется отдельно по пакетам `docker-compose-plugin`,
+`docker-compose-v2`, `docker-compose`, команде plugin в Docker CLI или
+исполняемому файлу `docker-compose` в PATH пользователя выполнения.
+
+Если Engine отсутствует, плейбук пропускает его пакеты, проверки daemon,
+контейнеров и сервисов `docker.service`, `docker.socket`, `containerd.service`.
+Остальные критические сервисы, сетевые проверки и выбранные обновления
+выполняются. Для установленного Engine ошибка обращения к daemon останавливает
+выполнение уже при аудите списка контейнеров.
+
+Переменные Semaphore `update_docker` и `update_docker_compose` разрешают
+обновление соответствующей категории при наличии компонента. Отсутствующий
+компонент не устанавливается. Если APT требует его как дополнительную
+зависимость, проверка состава транзакции блокирует установку. Для standalone
+Compose без Engine выполняется проверка версии. Непакетные бинарные файлы
+плейбук не обновляет.
+
+В отчётах Simulation, Preflight и Update для отсутствующих компонентов
+выводятся причины `Docker not installed` и `Docker Compose not installed`.
+Если доступны обе формы Compose, проверяются обе, а в сводке выводится версия plugin.

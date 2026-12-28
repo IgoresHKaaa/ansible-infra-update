@@ -15,12 +15,15 @@
   register: kernel_before
   changed_when: false
 
-- name: информация об установленных пакетах 
+- name: информация об установленных пакетах
   ansible.builtin.package_facts:
     manager: apt
 
 - name: информация о сервисах
   ansible.builtin.service_facts:
+
+- name: Определить наличие Docker и Docker Compose
+  ansible.builtin.import_tasks: detect_docker.yml
 
 - name: получение информации об установленных пакетах ядра
   ansible.builtin.set_fact:
@@ -32,23 +35,20 @@
         | list
       }}
 
-- name: установленные пакеты docker 
+- name: Установленные пакеты Docker
   ansible.builtin.set_fact:
     installed_docker_packages: >-
-      {{
-        ansible_facts.packages.keys()
-        | select('match', '^(docker-ce|docker-ce-cli|docker-ce-rootless-extras|docker.io|containerd.io|containerd|runc|docker-buildx-plugin|docker-model-plugin|docker-compose|docker-compose-v2|docker-compose-plugin)$')
-        | list
-      }}
+      {{ (ansible_facts.packages.keys() | select('match', docker_package_pattern) | list)
+         + (ansible_facts.packages.keys() | select('match', compose_package_pattern) | list) }}
 
-- name: получить версию docker 
+- name: Получить версию Docker
   ansible.builtin.command:
     argv:
       - docker
       - --version
   register: docker_before
   changed_when: false
-  failed_when: false
+  when: docker_installed
 
 - name: получить версию Docker Compose plugin
   ansible.builtin.command:
@@ -58,7 +58,7 @@
       - version
   register: docker_compose_before
   changed_when: false
-  failed_when: false
+  when: docker_compose_plugin_installed
 
 - name: получить автономную версию Docker Compose
   ansible.builtin.command:
@@ -67,7 +67,7 @@
       - version
   register: docker_compose_standalone_before
   changed_when: false
-  failed_when: false
+  when: docker_compose_standalone_installed
 
 - name: получить информацию о запущенных контейнерах Docker
   ansible.builtin.command:
@@ -77,9 +77,7 @@
       - -q
   register: docker_containers_before
   changed_when: false
-  when:
-    - docker_before.rc == 0
-    - ansible_facts.services.get('docker.service', {}).get('state', '') == 'running'
+  when: docker_installed
 
 - name: получить доступные обновления пакетов
   ansible.builtin.command:
@@ -126,11 +124,11 @@
       installed_kernel_packages: "{{ installed_kernel_packages }}"
       installed_docker_packages: "{{ installed_docker_packages }}"
       docker_version: >-
-        {{ docker_before.stdout if docker_before.rc == 0 else 'not available' }}
+        {{ docker_before.stdout | default('Docker not installed') }}
       docker_compose_version: >-
-        {{ docker_compose_before.stdout if docker_compose_before.rc == 0 else 'not available' }}
+        {{ compose_version_before }}
       standalone_compose_version: >-
-        {{ docker_compose_standalone_before.stdout if docker_compose_standalone_before.rc == 0 else 'not available' }}
+        {{ docker_compose_standalone_before.stdout | default('not available') }}
       running_containers: >-
         {{ docker_containers_before.stdout_lines | default([]) }}
       installed_packages_count: "{{ ansible_facts.packages | length }}"

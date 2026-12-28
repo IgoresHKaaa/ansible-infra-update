@@ -71,7 +71,7 @@
               Критический сервис {{ item }} не работает.
               Обновление запрещено.
             success_msg: "Критический сервис {{ item }} работает."
-          loop: "{{ critical_services }}"
+          loop: "{{ applicable_critical_services }}"
 
         - name: проверка docker daemon перед обновлением
           ansible.builtin.command:
@@ -85,13 +85,11 @@
           retries: 6
           delay: 10
           until: docker_info_before_update.rc == 0
-          when: >-
-            (docker_before.rc | default(1) == 0) or
-            (critical_containers | length > 0) or
-            ('docker.service' in critical_services)
+          when: docker_installed
 
         - name: проверка контейнеров перед обновлением
-          ansible.builtin.import_tasks: ../tasks/docker_healthcheck.yml
+          ansible.builtin.include_tasks: ../tasks/docker_healthcheck.yml
+          when: docker_installed
 
         - name: проверка сетевой доступности перед обновлением
           ansible.builtin.import_tasks: ../tasks/network_healthcheck.yml
@@ -142,11 +140,13 @@
           host: "{{ inventory_hostname }}"
           planned_packages: "{{ transaction_versions }}"
           planned_packages_count: "{{ transaction_versions | length }}"
-          critical_services_checked: "{{ critical_services }}"
-          critical_containers_checked: "{{ critical_containers }}"
+          critical_services_checked: "{{ applicable_critical_services }}"
+          critical_containers_checked: "{{ critical_containers if docker_installed else [] }}"
           docker_health_checked: "{{ docker_health_report | default([]) }}"
           tcp_ports_checked: "{{ healthcheck_tcp_ports }}"
           http_endpoints_checked: "{{ healthcheck_urls }}"
+          docker_version: "{{ docker_before.stdout | default('Docker not installed') }}"
+          compose_version: "{{ compose_version_before }}"
           preflight: PASSED
           update_performed: false
           reboot_performed: false
@@ -154,7 +154,10 @@
 
     - name: завершение симуляции
       ansible.builtin.debug:
-        msg: "Симуляция завершена. Установка пакетов не выполнялась."
+        msg:
+          result: "Симуляция завершена. Установка пакетов не выполнялась."
+          docker_version: "{{ docker_before.stdout | default('Docker not installed') }}"
+          compose_version: "{{ compose_version_before }}"
       when:
         - not (apply_updates | bool)
         - not (preflight_only | bool)

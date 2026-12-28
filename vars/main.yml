@@ -14,6 +14,13 @@ min_root_free_mb: 2048
 min_boot_free_mb: 300
 min_var_free_mb: 2048
 
+# Категории APT применяются и к именам с суффиксом архитектуры.
+docker_package_pattern: '^(docker-ce(-cli|-rootless-extras)?|docker\.io|docker-cli|containerd(\.io)?|runc|docker-buildx(-plugin)?|docker-model-plugin)(:.*)?$'
+compose_package_pattern: '^(docker-compose(-v2|-plugin)?)(:.*)?$'
+
+compose_version_before: >-
+  {{ docker_compose_before.stdout | default(docker_compose_standalone_before.stdout | default('Docker Compose not installed')) }}
+
 # параметры проверки контейнеров
 docker_health_retries: 12
 docker_health_delay: 10

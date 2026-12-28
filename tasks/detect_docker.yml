@@ -1,0 +1,39 @@
+---
+- name: Найти исполняемые файлы Docker и Compose на хосте
+  ansible.builtin.shell: |
+    for binary in dockerd docker docker-compose; do
+      if command -v "$binary" >/dev/null; then
+        echo "$binary"
+      fi
+    done
+  register: docker_binaries
+  changed_when: false
+
+- name: Получить команды Docker CLI для обнаружения непакетного Compose plugin
+  ansible.builtin.command: docker --help
+  environment:
+    LC_ALL: C
+  register: docker_cli_help
+  changed_when: false
+  when:
+    - "'docker' in docker_binaries.stdout_lines"
+    - "'docker-compose-plugin' not in ansible_facts.packages"
+    - "'docker-compose-v2' not in ansible_facts.packages"
+
+- name: Определить наличие Engine и вариантов Compose независимо от состояния daemon
+  ansible.builtin.set_fact:
+    docker_installed: >-
+      {{ 'docker-ce' in ansible_facts.packages or 'docker.io' in ansible_facts.packages
+         or 'dockerd' in docker_binaries.stdout_lines }}
+    docker_compose_plugin_installed: >-
+      {{ 'docker-compose-plugin' in ansible_facts.packages or 'docker-compose-v2' in ansible_facts.packages
+         or docker_cli_help.stdout | default('') is search('(?m)^\s+compose\*?\s') }}
+    docker_compose_standalone_installed: >-
+      {{ 'docker-compose' in ansible_facts.packages or 'docker-compose' in docker_binaries.stdout_lines }}
+
+- name: Определить применимые проверки и обновления на хосте
+  ansible.builtin.set_fact:
+    docker_compose_installed: "{{ docker_compose_plugin_installed or docker_compose_standalone_installed }}"
+    applicable_critical_services: >-
+      {{ critical_services if docker_installed else
+         critical_services | reject('in', ['docker.service', 'docker.socket', 'containerd.service']) | list }}
